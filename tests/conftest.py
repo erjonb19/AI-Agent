@@ -80,7 +80,7 @@ def _fresh_postgres_state(monkeypatch):
     with psycopg.connect(u, autocommit=True) as con:
         con.execute(
             "DROP TABLE IF EXISTS answer_feedback, api_keys, approval_events, approvals, audit_events, "
-            "llm_budget_day, checkpoints, "
+            "llm_budget_day, llm_budget_key_day, checkpoints, "
             "checkpoint_blobs, checkpoint_writes, checkpoint_migrations CASCADE"
         )
     yield
@@ -127,9 +127,16 @@ def _fresh_llm_budget():
     saved = (b.max_runs, b.max_usd, b.now)
     b.max_runs, b.max_usd = 1_000_000, 1_000_000.0
     b._day = ""
+    kb = llm_budget.KEY_BUDGET  # item 22: the per-key caps, generous too
+    ksaved = (kb.max_runs, kb.max_usd, kb.now)
+    kb.max_runs, kb.max_usd = 1_000_000, 1_000_000.0
+    kb._mem.clear()
     yield
     b.max_runs, b.max_usd, b.now = saved
     b._day = ""
+    kb = llm_budget.KEY_BUDGET
+    kb.max_runs, kb.max_usd, kb.now = ksaved
+    kb._mem.clear()
 
 
 @pytest.fixture(autouse=True)

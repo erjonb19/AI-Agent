@@ -274,6 +274,9 @@ def require_api_key(
         request_context.set_principal(f"user:{ident.user}:{ident.key_id}")
     needed = _needed_role(request)
     if not ident.allows(needed):
+        # not cached on request.state: a refused identity must never pass a
+        # later check of the same request
+        _audit_refused(request, "role", f"role {ident.role} below {needed}", needed, ident.role)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"this key's role ({ident.role}) cannot use this endpoint (needs {needed})",
@@ -341,24 +344,40 @@ _RUN_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_RUNS)
 
 
 @contextlib.contextmanager
-def _model_budget(planner: Any):
+def _model_budget(planner: Any, request: Optional[Request] = None):
     """Reserve this run's worst case against the daily model budget (item 37,
-    llm_budget.py), or 429 until the next UTC midnight. Yields a callable that
-    settles the reservation to the run's reported cost."""
+    llm_budget.py) and, for a user key, against that key's own daily caps
+    (item 22, llm_budget.KEY_BUDGET), or 429 until the next UTC midnight.
+    Yields a callable that settles both reservations to the run's reported
+    cost. The global budget is charged first; if the key's cap then refuses,
+    the global charge is released, so a refused run costs nobody's budget."""
     from agent_graph import MAX_ATTEMPTS
 
+    ident = getattr(getattr(request, "state", None), "identity", None) if request else None
+    key_id = ident.key_id if ident is not None and ident.source == "key" else ""
+    worst = llm_budget.worst_case_usd(planner, MAX_ATTEMPTS)
+    key_reserved: Optional[float] = None
     try:
-        reserved = llm_budget.BUDGET.reserve(llm_budget.worst_case_usd(planner, MAX_ATTEMPTS))
+        reserved = llm_budget.BUDGET.reserve(worst)
+        if key_id:
+            try:
+                key_reserved = llm_budget.KEY_BUDGET.reserve(key_id, worst)
+            except llm_budget.BudgetExceeded:
+                llm_budget.BUDGET.release(reserved)
+                raise
     except llm_budget.BudgetExceeded as e:
+        _audit_refused(request, "model_budget", e.reason)
         if e.unavailable:  # the budget's database is unreachable: refused, not "spent"
             raise HTTPException(status_code=503, detail=f"{e.reason}; try again shortly",
                                 headers={"Retry-After": str(e.retry_after)}) from None
         raise HTTPException(status_code=429, detail=f"{e.reason}; try again tomorrow (UTC)",
                             headers={"Retry-After": str(e.retry_after)}) from None
-    settled = []
+    settled: list = []
     yield lambda actual: settled.append(actual)
     if settled:
         llm_budget.BUDGET.settle(reserved, settled[-1])
+        if key_reserved is not None:
+            llm_budget.KEY_BUDGET.settle(key_reserved, settled[-1])
 
 
 def _reported_cost(out: Any) -> Optional[float]:
@@ -1145,7 +1164,7 @@ def raw_sql(request: Request, req: SqlRequest) -> dict:
 @limiter.limit(RATE_LIMIT_QUERY)
 def query(request: Request, req: QueryRequest) -> dict:
     _screen_question(req.question, "/query")      # before any model call (audit item 41)
-    with _run_slot(), _model_budget(_STATE.get("planner")) as settle:
+    with _run_slot(), _model_budget(_STATE.get("planner"), request) as settle:
         out = _query(req)
         settle(_reported_cost(out))
         return out
@@ -1286,6 +1305,24 @@ def _audit_decision(approval_id: str, decision: str, decided_by: Optional[str]) 
                                      approver=decided_by or "")
     except Exception as e:  # noqa: BLE001 -- an audit write must not fail the decision
         _audit_failed("approval_decision", e)
+
+
+def _audit_refused(request: Optional[Request], what: str, reason: str,
+                   needed: Optional[str] = None, role: Optional[str] = None) -> None:
+    """One audit line per refusal after a valid key (item 22): a role below the
+    route's (403) or a spent budget (429/503). The request's principal names
+    the key's user; nothing the caller typed is recorded."""
+    logger = getattr(_STATE.get("runtime"), "audit_logger", None)
+    if logger is None or not hasattr(logger, "log_access_refused"):
+        return
+    ident = getattr(getattr(request, "state", None), "identity", None) if request else None
+    try:
+        logger.log_access_refused(
+            what=what, reason=reason,
+            path=request.url.path if request is not None else "",
+            role=role or getattr(ident, "role", "") or "", needed=needed or "")
+    except Exception as e:  # noqa: BLE001 -- an audit write must not change the refusal
+        _audit_failed("access_refused", e)
 
 
 def _audit_failed(where: str, exc: BaseException) -> None:
@@ -1514,7 +1551,7 @@ def propose(request: Request, req: ProposeRequest) -> dict:
     if agent is None:
         raise HTTPException(status_code=503,
                             detail=f"approvals unavailable: {_STATE.get('approval_error')}")
-    with _run_slot(), _model_budget(getattr(agent, "planner", None) or _STATE.get("planner")), \
+    with _run_slot(), _model_budget(getattr(agent, "planner", None) or _STATE.get("planner"), request), \
             _APPROVAL_LOCK:
         return agent.start(req.question, proposed_by=_acting_as(request, req.proposed_by))   # its cost is not reported: it keeps the worst case
 

@@ -99,9 +99,13 @@ class _Store:
     file when a test names one). Every call is one short transaction."""
 
     _DDL_LOCK = threading.Lock()
+    TABLES = ("llm_budget_day", "llm_budget_key_day")
 
-    def __init__(self, sqlite_path: str):
+    def __init__(self, sqlite_path: str, table: str = "llm_budget_day"):
+        if table not in self.TABLES:  # a fixed name, never caller text, in the SQL below
+            raise ValueError(f"unknown budget table {table!r}")
         self.path = sqlite_path
+        self.table = table
         self._ready = False
 
     def _create(self) -> None:
@@ -118,7 +122,7 @@ class _Store:
                     with state_db.connect(self.path) as con:
                         real = "DOUBLE PRECISION" if con.dialect == "postgres" else "REAL"
                         con.execute(
-                            "CREATE TABLE IF NOT EXISTS llm_budget_day ("
+                            f"CREATE TABLE IF NOT EXISTS {self.table} ("
                             f"day TEXT PRIMARY KEY, runs INTEGER NOT NULL, usd {real} NOT NULL)"
                         )
                     break
@@ -156,6 +160,20 @@ class _Store:
             return
         self._retry(self._adjust, day, delta)
 
+    def release(self, day: str, worst: float) -> None:
+        """Undo one charge whose run never started (another cap refused it).
+        Never retried: a release that landed unseen would land twice and
+        undercount; a lost one only overcounts."""
+        import state_db
+
+        with state_db.connect(self.path) as con:
+            self._ensure(con)
+            con.execute(
+                f"UPDATE {self.table} SET runs = CASE WHEN runs > 0 THEN runs - 1 ELSE 0 END, "
+                "usd = CASE WHEN usd - ? < 0 THEN 0 ELSE usd - ? END WHERE day = ?",
+                (worst, worst, day),
+            )
+
     def read(self, day: str) -> tuple[int, float]:
         result: tuple[int, float] = self._retry(self._read, day)
         return result
@@ -166,20 +184,20 @@ class _Store:
         with state_db.connect(self.path) as con:
             self._ensure(con)
             con.execute(
-                "INSERT INTO llm_budget_day (day, runs, usd) VALUES (?, 0, 0) "
+                f"INSERT INTO {self.table} (day, runs, usd) VALUES (?, 0, 0) "
                 "ON CONFLICT (day) DO NOTHING",
                 (day,),
             )
             # one statement checks both caps and charges: concurrent runs are
             # serialised on the row, and the losing one sees the new totals
             row = con.execute(
-                "UPDATE llm_budget_day SET runs = runs + 1, usd = usd + ? "
+                f"UPDATE {self.table} SET runs = runs + 1, usd = usd + ? "
                 "WHERE day = ? AND runs + 1 <= ? AND usd + ? <= ? RETURNING runs",
                 (worst, day, max_runs, worst, max_usd + _EPS),
             ).fetchone()
             if row is not None:
                 return None
-            cur = con.execute("SELECT runs FROM llm_budget_day WHERE day = ?", (day,)).fetchone()
+            cur = con.execute(f"SELECT runs FROM {self.table} WHERE day = ?", (day,)).fetchone()
         return "runs" if cur is None or int(cur["runs"]) + 1 > max_runs else "usd"
 
     def _adjust(self, day: str, delta: float) -> None:
@@ -188,7 +206,7 @@ class _Store:
         with state_db.connect(self.path) as con:
             self._ensure(con)
             con.execute(
-                "UPDATE llm_budget_day SET usd = CASE WHEN usd + ? < 0 THEN 0 ELSE usd + ? END "
+                f"UPDATE {self.table} SET usd = CASE WHEN usd + ? < 0 THEN 0 ELSE usd + ? END "
                 "WHERE day = ?",
                 (delta, delta, day),
             )
@@ -199,7 +217,7 @@ class _Store:
         with state_db.connect(self.path) as con:
             self._ensure(con)
             row = con.execute(
-                "SELECT runs, usd FROM llm_budget_day WHERE day = ?", (day,)
+                f"SELECT runs, usd FROM {self.table} WHERE day = ?", (day,)
             ).fetchone()
         return (int(row["runs"]), float(row["usd"])) if row else (0, 0.0)
 
@@ -317,6 +335,24 @@ class DailyBudget:
                 return  # the run's day is over: its count is gone with it
             self.usd = max(0.0, self.usd + delta)
 
+    def release(self, reserved: float) -> None:
+        """Undo a reservation whose run never started (a per-key cap refused
+        it after this budget charged it). Best effort: a lost release only
+        overcounts."""
+        day = getattr(reserved, "day", "") or self._today()
+        store = self._store()
+        if store is not None:
+            try:
+                store.release(day, float(reserved))
+            except Exception as e:  # noqa: BLE001
+                _log.warning("llm budget: release failed (%s)", type(e).__name__)
+            return
+        with self._lock:
+            self._roll()
+            if day == self._day:
+                self.runs = max(0, self.runs - 1)
+                self.usd = max(0.0, self.usd - float(reserved))
+
     def status(self) -> dict:
         store = self._store()
         if store is not None:
@@ -344,3 +380,146 @@ class DailyBudget:
 
 
 BUDGET = DailyBudget()
+
+
+class KeyBudget:
+    """The same daily caps, per user key (backlog item 22): `LLM_KEY_DAILY_RUNS`
+    (default 50) runs and `LLM_KEY_DAILY_USD` (default 0.25) estimated USD per
+    key per UTC day, so one key cannot spend the whole service's day. The
+    owner's API_KEY has no per-key cap (only the global one). Counted like the
+    global budget: with STATE_DB_URL in the `llm_budget_key_day` table, one
+    row per (day, key), charged by the same conditional UPDATE (the row key is
+    `<day>|<key_id>`; a key id is 12 hex, so it cannot contain the bar), and
+    an unreachable database refuses the run (fail closed). Without it, per
+    process in memory. Key ids are not secret; the key itself never reaches
+    this module."""
+
+    def __init__(
+        self,
+        max_runs: Optional[int] = None,
+        max_usd: Optional[float] = None,
+        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        store_path: Optional[str] = None,
+    ):
+        self.max_runs = int(
+            max_runs if max_runs is not None else _float_env("LLM_KEY_DAILY_RUNS", 50)
+        )
+        self.max_usd = float(
+            max_usd if max_usd is not None else _float_env("LLM_KEY_DAILY_USD", 0.25)
+        )
+        self.now = now
+        self._lock = threading.Lock()
+        self._mem: dict[str, list[float]] = {}  # "<day>|<key_id>" -> [runs, usd]
+        self._file_store = _Store(store_path, "llm_budget_key_day") if store_path else None
+        self._pg_store: Optional[_Store] = None
+
+    def _store(self) -> Optional[_Store]:
+        if self._file_store is not None:
+            return self._file_store
+        import state_db
+
+        if not state_db.is_postgres():
+            return None
+        if self._pg_store is None:
+            self._pg_store = _Store(BUDGET_DB, "llm_budget_key_day")
+        return self._pg_store
+
+    def _row(self, key_id: str) -> str:
+        if not key_id or "|" in key_id:
+            raise ValueError("a per-key budget needs a key id")
+        return f"{self.now().strftime('%Y-%m-%d')}|{key_id}"
+
+    def _seconds_to_midnight(self) -> int:
+        n = self.now()
+        midnight = (n + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return max(1, int((midnight - n).total_seconds()))
+
+    def _refused(self, which: str) -> BudgetExceeded:
+        if which == "runs":
+            return BudgetExceeded(
+                f"this key's daily limit of {self.max_runs} model runs reached",
+                self._seconds_to_midnight(),
+            )
+        return BudgetExceeded(
+            f"this key's daily model budget of ${self.max_usd:.2f} reached",
+            self._seconds_to_midnight(),
+        )
+
+    def reserve(self, key_id: str, worst_usd: float) -> float:
+        row = self._row(key_id)
+        store = self._store()
+        if store is not None:
+            try:
+                refused = store.charge(row, worst_usd, self.max_runs, self.max_usd)
+            except Exception:
+                raise BudgetExceeded(
+                    "the model budget could not be checked", 60, unavailable=True
+                ) from None
+            if refused:
+                raise self._refused(refused)
+        else:
+            with self._lock:
+                today = row.split("|", 1)[0]
+                for k in [k for k in self._mem if not k.startswith(today + "|")]:
+                    del self._mem[k]  # yesterday's keys
+                runs, usd = self._mem.get(row, [0, 0.0])
+                if runs + 1 > self.max_runs:
+                    raise self._refused("runs")
+                if usd + worst_usd > self.max_usd + _EPS:
+                    raise self._refused("usd")
+                self._mem[row] = [runs + 1, usd + worst_usd]
+        r = Reservation(worst_usd)
+        r.day = row
+        return r
+
+    def settle(self, reserved: float, actual_usd: Optional[float]) -> None:
+        if actual_usd is None or actual_usd < 0:
+            return
+        row = getattr(reserved, "day", "")
+        delta = actual_usd - reserved
+        store = self._store()
+        if store is not None:
+            try:
+                store.adjust(row, delta)
+            except Exception as e:  # noqa: BLE001
+                _log.warning("llm key budget: settle failed (%s)", type(e).__name__)
+            return
+        with self._lock:
+            if row in self._mem:
+                self._mem[row][1] = max(0.0, self._mem[row][1] + delta)
+
+    def release(self, reserved: float) -> None:
+        row = getattr(reserved, "day", "")
+        store = self._store()
+        if store is not None:
+            try:
+                store.release(row, float(reserved))
+            except Exception as e:  # noqa: BLE001
+                _log.warning("llm key budget: release failed (%s)", type(e).__name__)
+            return
+        with self._lock:
+            if row in self._mem:
+                runs, usd = self._mem[row]
+                self._mem[row] = [max(0, runs - 1), max(0.0, usd - float(reserved))]
+
+    def status(self, key_id: str) -> dict:
+        row = self._row(key_id)
+        store = self._store()
+        if store is not None:
+            try:
+                runs, usd = store.read(row)
+            except Exception:  # noqa: BLE001
+                runs, usd = -1, -1.0
+        else:
+            with self._lock:
+                runs, usd = self._mem.get(row, [0, 0.0])
+        return {
+            "day": row.split("|", 1)[0],
+            "runs": int(runs),
+            "max_runs": self.max_runs,
+            "est_usd": round(float(usd), 6),
+            "max_usd": self.max_usd,
+        }
+
+
+KEY_BUDGET = KeyBudget()

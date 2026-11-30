@@ -465,3 +465,68 @@ def test_a_failed_store_write_leaves_no_file(tmp_path, monkeypatch):
 def test_an_empty_out_folder_is_refused(tmp_path, monkeypatch, capsys):
     _cli_env(tmp_path, monkeypatch)
     assert user_keys.main(["user_keys.py", "--out", "", "create", "e", "viewer"]) == 2
+
+
+# ---- item 22, quotas and refusals part --------------------------------------
+
+
+def _audit_lines(m, tmp_path):
+    rt = m._STATE.get("runtime")
+    if rt is not None and getattr(rt, "audit_logger", None) is not None:
+        rt.audit_logger.flush()
+    return [
+        json.loads(line)
+        for p in (tmp_path / "audit").glob("*.jsonl")
+        for line in p.read_text().splitlines()
+    ]
+
+
+def test_a_key_past_its_own_daily_cap_is_429_and_costs_the_service_nothing(env):
+    import llm_budget
+
+    m, c, store, tmp_path = env
+    h = _key(store, "spender", "analyst")
+    llm_budget.KEY_BUDGET.max_runs = 0
+    before = llm_budget.BUDGET.status()["runs"]
+    r = c.post("/query", headers=h, json={"question": "How many hospitals are there?"})
+    assert r.status_code == 429 and "this key's daily limit" in r.text, r.text
+    assert int(r.headers["Retry-After"]) >= 1
+    # the global charge made before the key's cap refused was given back
+    assert llm_budget.BUDGET.status()["runs"] == before
+    refused = [e for e in _audit_lines(m, tmp_path) if e["event_type"] == "access_refused"]
+    assert refused and refused[-1]["capability"] == "access.model_budget"
+    assert refused[-1]["principal"].startswith("user:spender:")
+
+
+def test_the_owner_key_has_no_per_key_cap(env):
+    import llm_budget
+
+    m, c, store, tmp_path = env
+    llm_budget.KEY_BUDGET.max_runs = 0
+    r = c.post("/query", headers=OWNER, json={"question": "How many hospitals are there?"})
+    assert "this key's daily limit" not in r.text
+
+
+def test_one_keys_spending_does_not_touch_anothers(env):
+    import llm_budget
+
+    m, c, store, tmp_path = env
+    a, b = _key(store, "a.one", "analyst"), _key(store, "b.one", "analyst")
+    llm_budget.KEY_BUDGET.max_runs = 1
+    c.post("/query", headers=a, json={"question": "How many hospitals are there?"})
+    r = c.post("/query", headers=a, json={"question": "How many hospitals are there?"})
+    assert r.status_code == 429 and "this key's" in r.text
+    r = c.post("/query", headers=b, json={"question": "How many hospitals are there?"})
+    assert "this key's daily limit" not in r.text
+
+
+def test_a_role_refusal_is_an_audit_event_naming_the_user(env):
+    m, c, store, tmp_path = env
+    h = _key(store, "looker", "viewer")
+    assert c.get("/approvals", headers=h).status_code == 403
+    refused = [e for e in _audit_lines(m, tmp_path) if e["event_type"] == "access_refused"]
+    assert refused, "no access_refused event"
+    e = refused[-1]
+    assert e["capability"] == "access.role" and e["principal"].startswith("user:looker:")
+    assert e["context"]["role"] == "viewer" and e["context"]["needed"] == "reviewer"
+    assert e["context"]["path"] == "/approvals"

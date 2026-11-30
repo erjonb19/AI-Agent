@@ -63,6 +63,7 @@ class AuditEventType(Enum):
     CRITIC_REVIEW = "critic_review"
     ANSWER = "answer"
     AUTH_FAILURE = "auth_failure"
+    ACCESS_REFUSED = "access_refused"
 
 
 class DecisionType(Enum):
@@ -605,6 +606,23 @@ class AuditLogger:
             reason="throttled: too many failed keys" if throttled else "invalid or missing API key",
             context={"client": client, "path": path, "surface": surface,
                      "failures_in_window": failures_in_window, "throttled": throttled},
+        )
+        return self._log_event(event)
+
+    def log_access_refused(
+        self, what: str, reason: str, path: str, role: str, needed: str
+    ) -> str:
+        """Log a refusal after a valid key (item 22): `what` is "role" (403,
+        below the route's role) or "model_budget" (429/503, a spent or
+        unreachable budget). The principal comes from the request context."""
+        event = AuditEvent(
+            timestamp=datetime.now().isoformat(),
+            event_type=AuditEventType.ACCESS_REFUSED,
+            agent_id=self.agent_id,
+            capability=f"access.{what}",
+            decision=DecisionType.DENY,
+            reason=reason,
+            context={"path": path, "role": role, "needed": needed},
         )
         return self._log_event(event)
 

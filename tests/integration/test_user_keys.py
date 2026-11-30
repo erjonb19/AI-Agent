@@ -530,3 +530,21 @@ def test_a_role_refusal_is_an_audit_event_naming_the_user(env):
     assert e["capability"] == "access.role" and e["principal"].startswith("user:looker:")
     assert e["context"]["role"] == "viewer" and e["context"]["needed"] == "reviewer"
     assert e["context"]["path"] == "/approvals"
+
+
+def test_a_refused_path_is_audited_as_its_template_not_the_typed_url(env):
+    m, c, store, tmp_path = env
+    h = _key(store, "typer", "viewer")
+    typed = "patient-MRN-00482913-free-text"
+    assert c.get(f"/traces/{typed}", headers=h).status_code == 403
+    lines = _audit_lines(m, tmp_path)
+    assert all(typed not in json.dumps(e) for e in lines)
+    refused = [e for e in lines if e["event_type"] == "access_refused"]
+    assert refused[-1]["context"]["path"] == "/traces/{trace_id}"
+
+
+def test_a_refused_key_is_audited_with_the_template_not_the_typed_url(env):
+    m, c, store, tmp_path = env
+    typed = "zip-10467-free-text"
+    assert c.get(f"/traces/{typed}", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert all(typed not in json.dumps(e) for e in _audit_lines(m, tmp_path))

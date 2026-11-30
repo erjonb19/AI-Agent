@@ -846,7 +846,8 @@ Built, working and checked, one backlog item at a time (`docs/BACKLOG.md`,
   call the model are also held to `LLM_KEY_DAILY_RUNS` (50) and `LLM_KEY_DAILY_USD` ($0.25,
   estimated) per UTC day, counted like the global budget (in Postgres with `STATE_DB_URL`), so
   one key cannot spend the service's day; the owner's `API_KEY` has only the global cap. A
-  role refusal (403) or a spent budget is an `access_refused` audit event naming the user. Not
+  role refusal (403) or a spent budget is an `access_refused` audit event under the caller's
+  principal (the user, for a user key), with the route's template, never the typed URL. Not
   yet: per-user keys on `/mcp`. **The owner's `API_KEY` is not bound to a person:** with it, any typed name can
   propose or decide (marked `self-asserted`), so it can step around separation of duties and
   put a key user's name on a decision. Use it to make keys, not to review.

@@ -222,6 +222,13 @@ def _needed_role(request: Request) -> str:
     return ROUTE_ROLES.get((request.method, getattr(route, "path", "")), "admin")
 
 
+def _route_template(request: Request) -> str:
+    """The matched route's template (`/traces/{trace_id}`), or "" when none
+    matched: what audit events record instead of the URL, whose segments are
+    text the caller chose (review of #188)."""
+    return getattr(request.scope.get("route"), "path", "") or ""
+
+
 def require_api_key(
     request: Request, provided: Optional[str] = Security(_api_key_header)
 ) -> "user_keys.Identity":
@@ -242,7 +249,7 @@ def require_api_key(
     # Backlog item 35: a client over the failed-key limit is refused before any
     # key is looked up (no database round-trip for a throttled client)
     if auth_failures.FAILURES.lockout and auth_failures.FAILURES.throttled(client):
-        auth_failures.FAILURES.record(client, request.url.path, "api")
+        auth_failures.FAILURES.record(client, _route_template(request), "api")
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="too many failed API key attempts; try again later",
@@ -264,7 +271,7 @@ def require_api_key(
             raise HTTPException(status_code=503, detail="key store unavailable; try again shortly")
     # Every refused key is counted and audited per client (item 35).
     if ident is None:
-        auth_failures.FAILURES.record(client, request.url.path, "api")
+        auth_failures.FAILURES.record(client, _route_template(request), "api")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid or missing API key (send header X-API-Key)",
@@ -1319,7 +1326,9 @@ def _audit_refused(request: Optional[Request], what: str, reason: str,
     try:
         logger.log_access_refused(
             what=what, reason=reason,
-            path=request.url.path if request is not None else "",
+            # the route's template (/traces/{trace_id}), never the URL the caller
+            # typed: a path segment is free text (review of #188)
+            path=_route_template(request) if request is not None else "",
             role=role or getattr(ident, "role", "") or "", needed=needed or "")
     except Exception as e:  # noqa: BLE001 -- an audit write must not change the refusal
         _audit_failed("access_refused", e)

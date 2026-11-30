@@ -391,7 +391,8 @@ class KeyBudget:
     row per (day, key), charged by the same conditional UPDATE (the row key is
     `<day>|<key_id>`; a key id is 12 hex, so it cannot contain the bar), and
     an unreachable database refuses the run (fail closed). Without it, per
-    process in memory. Key ids are not secret; the key itself never reaches
+    process in memory. Rows are never pruned (one per key per active day,
+    a few bytes each). Key ids are not secret; the key itself never reaches
     this module."""
 
     def __init__(
@@ -479,10 +480,14 @@ class KeyBudget:
         delta = actual_usd - reserved
         store = self._store()
         if store is not None:
-            try:
-                store.adjust(row, delta)
-            except Exception as e:  # noqa: BLE001
-                _log.warning("llm key budget: settle failed (%s)", type(e).__name__)
+            err: Optional[Exception] = None
+            for _ in range(2 if delta > 0 else 1):  # an overrun is worth a retry
+                try:
+                    store.adjust(row, delta)
+                    return
+                except Exception as e:  # noqa: BLE001
+                    err = e
+            _log.warning("llm key budget: settle failed (%s)", type(err).__name__)
             return
         with self._lock:
             if row in self._mem:

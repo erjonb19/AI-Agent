@@ -381,6 +381,8 @@ Thank you.
 
    Then tell the agent "step 13 done".
 
+   **2026-11-30 (owner):** the Support request is sent and the ticket is open, waiting on GitHub's reply. Left unticked until GitHub confirms the purge.
+
 ---
 
 ## [x] 14. Create the free Postgres (Neon) and give its URL to Render (backlog items 19, 39, 22)
@@ -453,7 +455,7 @@ Then tell the agent "step 14 done". If you ever need to rotate the password: Neo
 
 ---
 
-## [ ] 15. Make per-user keys (backlog item 22; after step 14)
+## [x] 15. Make per-user keys (backlog item 22; after step 14)
 
 **Why:** until now everyone used the one `API_KEY`, so a reviewer was only a typed name. A
 per-user key carries a person and a role (viewer, analyst, reviewer, admin): the API refuses
@@ -510,6 +512,8 @@ person, so with it any typed name can propose or decide (recorded as `self-asser
 
 To take a key away: `python user_keys.py revoke <key_id>` (refused on the next request). To
 replace one: `python user_keys.py rotate <key_id>`. Then tell the agent "step 15 done".
+
+**Done 2026-11-30 (owner):** a reviewer key and an analyst key made on Neon; the reviewer key got `200` on `/v1/approvals`.
 
 ---
 

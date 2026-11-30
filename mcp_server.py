@@ -664,7 +664,8 @@ class MCPAuth:
 
 def _audit_refused(role: str) -> None:
     """A per-user key below MCP_ROLE (item 22): one access_refused audit event,
-    under the user's principal (set just before), as the API writes for a 403."""
+    under the user's principal (set just before by the request context, which
+    wraps both the API and the standalone server), as the API writes for a 403."""
     logger = getattr(runtime, "audit_logger", None)
     if logger is None or not hasattr(logger, "log_access_refused"):
         return
@@ -737,9 +738,17 @@ def build_standalone_app(key: Optional[str]):
         return JSONResponse({"status": "ok", "transport": "streamable-http",
                              "auth": "api-key" if key else "open"})
 
-    return Starlette(routes=[Route("/mcp", endpoint=handler, methods=["GET", "POST", "DELETE"]),
-                             Route("/health", endpoint=health)],
-                     lifespan=lifespan)
+    from src.runtime import request_context
+
+    app = Starlette(routes=[Route("/mcp", endpoint=handler, methods=["GET", "POST", "DELETE"]),
+                            Route("/health", endpoint=health)],
+                    lifespan=lifespan)
+    # as in the API (item 38): a request id, principal and client address on
+    # every audit event of a call, and the user's name once MCPAuth resolves a
+    # per-user key (review of #189: without it, set_principal had nothing to set)
+    app.add_middleware(request_context.RequestContext,
+                       keys=lambda: {"mcp": key or ""})
+    return app
 
 
 def main(argv=None) -> None:

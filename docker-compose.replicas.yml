@@ -31,7 +31,9 @@ x-api: &api
     PLANNER_MIN_INTERVAL_SEC: "5"
     STATE_DB_URL: postgresql://gca:gca-local-only@postgres:5432/gca
     TRACE_DB: /app/logs/traces.sqlite
-    # the balancer's address is on the compose network (private ranges only)
+    # trusted proxy hops: the compose network's private ranges, which hold the
+    # balancer -- and also Docker's gateway, so on this local setup a client on the
+    # host can set X-Forwarded-For. Fine for a local run; not a deploy setting.
     FORWARDED_ALLOW_IPS: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
   volumes:
     - traces:/app/logs   # owned by the image's app user, so the volume is too

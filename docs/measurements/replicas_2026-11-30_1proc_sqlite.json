@@ -1,0 +1,40 @@
+{
+  "machine": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39 / 4 CPUs / Python 3.13.18",
+  "mode": "QUERY_MODE=graph, PLANNER_PROVIDER=replay, LLM_CACHE=0",
+  "question": "How many hospitals have an overall star rating of exactly 5?",
+  "results": [
+    {
+      "users": 1,
+      "requests": 200,
+      "ok": 200,
+      "errors": {},
+      "p50_ms": 16.9,
+      "p95_ms": 22.3,
+      "p99_ms": 27.5,
+      "throughput_rps": 56.46,
+      "wall_s": 3.54
+    },
+    {
+      "users": 5,
+      "requests": 200,
+      "ok": 200,
+      "errors": {},
+      "p50_ms": 103.5,
+      "p95_ms": 141.0,
+      "p99_ms": 211.3,
+      "throughput_rps": 46.43,
+      "wall_s": 4.31
+    },
+    {
+      "users": 20,
+      "requests": 200,
+      "ok": 200,
+      "errors": {},
+      "p50_ms": 397.0,
+      "p95_ms": 430.9,
+      "p99_ms": 442.3,
+      "throughput_rps": 50.07,
+      "wall_s": 3.99
+    }
+  ]
+}

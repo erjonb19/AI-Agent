@@ -80,3 +80,24 @@ def test_a_forwarded_for_header_is_kept_and_extended():
 def test_it_refuses_to_start_without_upstreams():
     with pytest.raises(SystemExit):
         lb.RoundRobin([])
+
+
+def test_a_request_a_replica_may_have_run_is_never_sent_again():
+    """A read timeout after connecting is a 502, not a retry on the other
+    replica: a /query or an approval decision must not run twice."""
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.host)
+        raise httpx.ReadTimeout("slow")
+
+    r = _balancer(handler).post("/query", content=b"{}")
+    assert r.status_code == 502 and len(calls) == 1
+
+
+def test_an_oversized_body_is_refused_before_it_is_buffered():
+    def handler(request):
+        raise AssertionError("must not be forwarded")
+
+    r = _balancer(handler).post("/raw-sql", content=b"x" * (lb.MAX_BODY + 1))
+    assert r.status_code == 413

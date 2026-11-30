@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import sys
 import hmac
+import re
 import json
 import logging
 import contextlib
@@ -734,7 +735,6 @@ class _SecurityHeaders:
         # Item 21: with REPLICA_NAME set (a plain token), every response names
         # the replica that served it, so a test behind the load balancer can see
         # both replicas answer. Unset (the deploy), nothing is added.
-        import re
         name = os.environ.get("REPLICA_NAME", "")
         self.served_by = (name.encode() if re.fullmatch(r"[A-Za-z0-9._-]{1,32}", name)
                           else None)

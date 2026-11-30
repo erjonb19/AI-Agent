@@ -38,6 +38,23 @@ HOP_BY_HOP = {
 }
 
 
+MAX_BODY = 1024 * 1024
+
+
+async def _plain(send, status: int, body: bytes) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
 class RoundRobin:
     def __init__(self, upstreams: list[str], timeout: float = 30.0):
         if not upstreams:
@@ -68,6 +85,9 @@ class RoundRobin:
         while True:
             msg = await receive()
             body += msg.get("body", b"")
+            if len(body) > MAX_BODY:  # the API caps at 64 KB; never buffer without bound
+                await _plain(send, 413, b'{"detail": "request body too large"}')
+                return
             if not msg.get("more_body"):
                 break
         headers = [(k, v) for k, v in scope["headers"] if k.lower() not in HOP_BY_HOP]
@@ -78,15 +98,20 @@ class RoundRobin:
         path = scope.get("raw_path") or scope["path"].encode()
         if scope.get("query_string"):
             path += b"?" + scope["query_string"]
-        last_error = None
         for base in self.order():
             try:
                 r = await self.client.request(
                     scope["method"], base + path.decode("latin-1"), headers=headers, content=body
                 )
-            except httpx.TransportError as e:  # that replica is down: try the next
-                last_error = e
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                # that replica is down: try the next. Only a failure to CONNECT is
+                # retried -- a request a replica may already have run (a read
+                # timeout, a dropped response) is never sent again, so a /query or
+                # an approval decision cannot run twice (review of #192)
                 continue
+            except httpx.TransportError:
+                await _plain(send, 502, b'{"detail": "the replica did not answer"}')
+                return
             out = [
                 (k.encode("latin-1"), v.encode("latin-1"))
                 for k, v in r.headers.multi_items()
@@ -109,7 +134,6 @@ class RoundRobin:
             }
         )
         await send({"type": "http.response.body", "body": msg})
-        del last_error
 
 
 def app_from_env() -> RoundRobin:
@@ -125,7 +149,10 @@ def main() -> None:
     args = ap.parse_args()
     import uvicorn
 
-    uvicorn.run(app_from_env(), host=args.host, port=args.port, log_level="warning")
+    # proxy_headers off: the balancer's own peer is the TCP address, never a header
+    uvicorn.run(
+        app_from_env(), host=args.host, port=args.port, log_level="warning", proxy_headers=False
+    )
 
 
 if __name__ == "__main__":

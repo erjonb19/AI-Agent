@@ -90,8 +90,8 @@ The runner is faster than the session sandbox, and the shape is the same: flat t
 `python scripts/load_test.py --users 1 5 20 --requests 200 [--state-db-url <scratch Postgres>] [--replicas 2]`,
 recorded answers (`PLANNER_PROVIDER=replay`, `LLM_CACHE=0`), on a 4-CPU Linux container (Python 3.13),
 with the API processes, the balancer (`scripts/lb.py`), the Postgres 16 server and the load
-generator all on the same 4 CPUs. The two-replica rows were run twice and agreed (33.6 and 33.9
-req/s at 20 users).
+generator all on the same 4 CPUs. The two-replica setup was run twice and agreed (33.6 and 33.9
+req/s at 20 users). The raw outputs (`--json`) are committed in `docs/measurements/replicas_2026-11-30_*.json`.
 
 | setup | 1 user p50 / p95 | 5 users p50 / p95 | 20 users p50 / p95 | throughput 1 / 5 / 20 users |
 |---|---|---|---|---|

@@ -847,8 +847,10 @@ Built, working and checked, one backlog item at a time (`docs/BACKLOG.md`,
   estimated) per UTC day, counted like the global budget (in Postgres with `STATE_DB_URL`), so
   one key cannot spend the service's day; the owner's `API_KEY` has only the global cap. A
   role refusal (403) or a spent budget is an `access_refused` audit event under the caller's
-  principal (the user, for a user key), with the route's template, never the typed URL. Not
-  yet: per-user keys on `/mcp`. **The owner's `API_KEY` is not bound to a person:** with it, any typed name can
+  principal (the user, for a user key), with the route's template, never the typed URL. `/mcp` takes
+  them too: an analyst (or higher) key is looked up in the same store, its calls are audited
+  under the user, a viewer gets 403, and each key has its own MCP rate-limit bucket; the shared
+  `MCP_API_KEY` still works. **The owner's `API_KEY` is not bound to a person:** with it, any typed name can
   propose or decide (marked `self-asserted`), so it can step around separation of duties and
   put a key user's name on a decision. Use it to make keys, not to review.
 - [x] **Deny-by-default auth** (audit item 54): every route needs the API key unless it is on

@@ -199,3 +199,51 @@ async def test_a_tool_waiting_on_the_host_lock_does_not_freeze_the_event_loop(an
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+def test_standalone_mcp_takes_user_keys_from_its_own_store(tmp_path, monkeypatch):
+    """Item 22: without a host API the MCP server opens the key store itself;
+    an analyst key gets through, a viewer gets 403, and each key has its own
+    rate-limit bucket (never the shared one)."""
+    import user_keys
+
+    store = user_keys.KeyStore(str(tmp_path / "keys.sqlite"))
+    monkeypatch.setattr(M, "_KEY_STORE", lambda: store)
+    _, analyst = store.create("solo.analyst", "analyst")
+    _, viewer = store.create("solo.viewer", "viewer")
+    limit = M.RateLimit(per_minute=1)
+    app = Starlette(routes=[Route("/mcp", endpoint=M.MCPAuth(_ok, "shared", [], limit),
+                                  methods=["POST"])])
+    c = TestClient(app)
+    assert c.post("/mcp", headers={"Authorization": f"Bearer {analyst}"}).status_code == 200
+    assert c.post("/mcp", headers={"X-API-Key": viewer}).status_code == 403
+    assert c.post("/mcp", headers={"X-API-Key": "shared"}).status_code == 200  # own bucket
+    assert c.post("/mcp", headers={"X-API-Key": analyst}).status_code == 429
+
+
+def test_the_standalone_server_names_the_user_on_every_audit_event(tmp_path, monkeypatch):
+    """Review of #189: the standalone app carries the request context too, so a
+    per-user key's principal reaches what the tool sees."""
+    import user_keys
+    from src.runtime import request_context
+
+    store = user_keys.KeyStore(str(tmp_path / "keys.sqlite"))
+    monkeypatch.setattr(M, "_KEY_STORE", lambda: store)
+    _, analyst = store.create("solo.audit", "analyst")
+    seen = {}
+
+    async def tool(scope, receive, send):
+        seen.update(request_context.current() or {})
+        await _ok(scope, receive, send)
+
+    import contextlib
+
+    class _NoManager:  # the real session manager is not under test here
+        @contextlib.asynccontextmanager
+        async def run(self):
+            yield
+
+    monkeypatch.setattr(M, "build_http_handler", lambda key: (_NoManager(), M.MCPAuth(tool, key, [])))
+    with TestClient(M.build_standalone_app("shared")) as c:
+        assert c.post("/mcp", headers={"X-API-Key": analyst}).status_code == 200
+    assert seen.get("principal", "").startswith("user:solo.audit:"), seen

@@ -156,7 +156,21 @@ _ensure_registered(runtime, _analytics)
 _EXEC_LOCK = None
 
 
-def attach_host(audit_logger=None, lock=None) -> None:
+_KEY_STORE = None  # a callable returning the per-user key store (item 22); see key_store()
+
+
+def key_store():
+    """The per-user key store: the host API's (attach_host), else one of our own
+    on the same state database (KEYS_DB / STATE_DB_URL)."""
+    global _KEY_STORE
+    if _KEY_STORE is None:
+        import user_keys
+        store = user_keys.KeyStore()
+        _KEY_STORE = lambda: store  # noqa: E731
+    return _KEY_STORE()
+
+
+def attach_host(audit_logger=None, lock=None, key_store=None) -> None:
     """Join the hosting API's audit trail (app.py, D5), and optionally a lock.
 
     Mounted, the tools run in the API's process on the API's analytics tool, so
@@ -165,9 +179,11 @@ def attach_host(audit_logger=None, lock=None) -> None:
     per execution, which is safe across threads. `lock` stays for a host whose
     tool is not.
     """
-    global _EXEC_LOCK
+    global _EXEC_LOCK, _KEY_STORE
     runtime.audit_logger = audit_logger
     _EXEC_LOCK = lock
+    if key_store is not None:  # the API's own store, so /mcp and /v1 agree on every key
+        _KEY_STORE = key_store
 
 
 def attach_standalone_audit(log_dir: str | None = None):
@@ -568,6 +584,11 @@ class RateLimit:
         return True
 
 
+# The least role a per-user key needs on MCP (item 22): its tool runs guarded
+# SQL, as /raw-sql does, which is an analyst's right.
+MCP_ROLE = "analyst"
+
+
 class MCPAuth:
     """ASGI middleware: Origin check, the API key, then a rate limit. Anything
     else is refused before the MCP app sees the request. `key=None` means open
@@ -597,25 +618,63 @@ class MCPAuth:
         # keyed: one bucket per (valid) key. Open access: the peer address, since
         # an unchecked header would let a caller mint a fresh bucket per request.
         peer = str((scope.get("client") or ("?",))[0])
+        bucket = given
         if self.key is not None:
             # backlog item 35: refused keys are counted and audited per client
-            # (auth_failures.py); with AUTH_FAILURE_LOCKOUT, a client past the limit gets 429
+            # (auth_failures.py); with AUTH_FAILURE_LOCKOUT, a client past the limit
+            # gets 429, before any key is looked up
             from auth_failures import FAILURES
-            ok = given is not None and hmac.compare_digest(given.encode(), self.key.encode())
-            throttled = FAILURES.lockout and FAILURES.throttled(peer)
-            if not ok:
+            if FAILURES.lockout and FAILURES.throttled(peer):
                 FAILURES.record(peer, "/mcp", "mcp")  # not the typed path (review of #188)
-            if throttled:
                 return await _json(send, 429, {"detail": "too many failed API key attempts"},
                                    [(b"retry-after", str(FAILURES.retry_after(peer)).encode())])
+            # bytes: compare_digest raises on a non-ASCII str (review of #179)
+            ok = given is not None and hmac.compare_digest(
+                given.encode("utf-8", "surrogateescape"), self.key.encode("utf-8"))
             if not ok:
+                import user_keys
+                if user_keys.looks_like_user_key(given):
+                    # item 22: a per-user key, looked up off the event loop
+                    try:
+                        import anyio
+                        ident = await anyio.to_thread.run_sync(key_store().lookup, given)
+                    except Exception:  # noqa: BLE001 -- the store is down: refuse, never allow
+                        return await _json(send, 503,
+                                           {"detail": "key store unavailable; try again shortly"})
+                    if ident is not None:
+                        from src.runtime import request_context
+                        # every audit event of this call names the user
+                        request_context.set_principal(f"user:{ident.user}:{ident.key_id}")
+                        if not ident.allows(MCP_ROLE):
+                            _audit_refused(ident.role)
+                            return await _json(send, 403, {
+                                "detail": f"this key's role ({ident.role}) cannot use MCP "
+                                          f"(needs {MCP_ROLE})"})
+                        ok, bucket = True, f"key:{ident.key_id}"
+            if not ok:
+                FAILURES.record(peer, "/mcp", "mcp")  # not the typed path (review of #188)
                 return await _json(send, 401, {"detail": "missing or invalid API key"},
                                    [(b"www-authenticate", b"Bearer")])
-        client = given if self.key is not None else peer
+        client = bucket if self.key is not None else peer
         if not self.limit.allow(client):
             return await _json(send, 429, {"detail": "rate limit exceeded"},
                                [(b"retry-after", b"60")])
         return await self.app(scope, receive, send)
+
+
+def _audit_refused(role: str) -> None:
+    """A per-user key below MCP_ROLE (item 22): one access_refused audit event,
+    under the user's principal (set just before by the request context, which
+    wraps both the API and the standalone server), as the API writes for a 403."""
+    logger = getattr(runtime, "audit_logger", None)
+    if logger is None or not hasattr(logger, "log_access_refused"):
+        return
+    try:
+        logger.log_access_refused(what="role", reason=f"role {role} below {MCP_ROLE}",
+                                  path="/mcp", role=role, needed=MCP_ROLE)
+    except Exception as e:  # noqa: BLE001 -- an audit write must not change the refusal
+        from src.runtime.audit_logger import record_failure
+        record_failure("access_refused", e)
 
 
 async def _json(send, status: int, body: dict, extra_headers=None) -> None:
@@ -679,9 +738,17 @@ def build_standalone_app(key: Optional[str]):
         return JSONResponse({"status": "ok", "transport": "streamable-http",
                              "auth": "api-key" if key else "open"})
 
-    return Starlette(routes=[Route("/mcp", endpoint=handler, methods=["GET", "POST", "DELETE"]),
-                             Route("/health", endpoint=health)],
-                     lifespan=lifespan)
+    from src.runtime import request_context
+
+    app = Starlette(routes=[Route("/mcp", endpoint=handler, methods=["GET", "POST", "DELETE"]),
+                            Route("/health", endpoint=health)],
+                    lifespan=lifespan)
+    # as in the API (item 38): a request id, principal and client address on
+    # every audit event of a call, and the user's name once MCPAuth resolves a
+    # per-user key (review of #189: without it, set_principal had nothing to set)
+    app.add_middleware(request_context.RequestContext,
+                       keys=lambda: {"mcp": key or ""})
+    return app
 
 
 def main(argv=None) -> None:

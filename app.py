@@ -229,6 +229,14 @@ def _route_template(request: Request) -> str:
     return getattr(request.scope.get("route"), "path", "") or ""
 
 
+def _key_store() -> "user_keys.KeyStore":
+    """The per-user key store, shared with the /mcp mount (item 22)."""
+    store = _STATE.get("key_store")
+    if store is None:
+        store = _STATE["key_store"] = user_keys.KeyStore()
+    return store
+
+
 def require_api_key(
     request: Request, provided: Optional[str] = Security(_api_key_header)
 ) -> "user_keys.Identity":
@@ -263,10 +271,7 @@ def require_api_key(
         ident = user_keys.Identity(user="owner", role="admin", key_id="", source="owner-key")
     elif user_keys.looks_like_user_key(provided):
         try:
-            store = _STATE.get("key_store")
-            if store is None:
-                store = _STATE["key_store"] = user_keys.KeyStore()
-            ident = store.lookup(provided)
+            ident = _key_store().lookup(provided)
         except Exception:  # noqa: BLE001 -- the store is down: refuse, never allow
             raise HTTPException(status_code=503, detail="key store unavailable; try again shortly")
     # Every refused key is counted and audited per client (item 35).
@@ -490,7 +495,7 @@ async def lifespan(app: FastAPI):
             import mcp_server
             # same audit trail as /query and /raw-sql; no shared lock (each
             # execution opens its own DuckDB cursor, backlog item 20)
-            mcp_server.attach_host(audit_logger=audit)
+            mcp_server.attach_host(audit_logger=audit, key_store=_key_store)
             manager, handler = mcp_server.build_http_handler(mcp_server.mcp_key())
             await stack.enter_async_context(manager.run())
             _STATE["mcp_http"] = handler

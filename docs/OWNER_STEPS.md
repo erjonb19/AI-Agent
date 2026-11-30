@@ -501,6 +501,10 @@ $h = @{ "X-API-Key" = (Get-Content $f.FullName -Raw).Trim() }
 Remove-Item Env:STATE_DB_URL
 ```
 
+An analyst (or higher) key also works for an MCP client at
+`https://governed-clinical-agent.onrender.com/mcp` (header `Authorization: Bearer <key>`), so
+the shared `MCP_API_KEY` need not be handed out; its calls are audited under that user.
+
 Review with your own reviewer key, not the deploy's `API_KEY`: that key is not tied to a
 person, so with it any typed name can propose or decide (recorded as `self-asserted`).
 

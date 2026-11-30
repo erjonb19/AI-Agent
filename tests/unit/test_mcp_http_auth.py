@@ -199,3 +199,23 @@ async def test_a_tool_waiting_on_the_host_lock_does_not_freeze_the_event_loop(an
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+def test_standalone_mcp_takes_user_keys_from_its_own_store(tmp_path, monkeypatch):
+    """Item 22: without a host API the MCP server opens the key store itself;
+    an analyst key gets through, a viewer gets 403, and each key has its own
+    rate-limit bucket (never the shared one)."""
+    import user_keys
+
+    store = user_keys.KeyStore(str(tmp_path / "keys.sqlite"))
+    monkeypatch.setattr(M, "_KEY_STORE", lambda: store)
+    _, analyst = store.create("solo.analyst", "analyst")
+    _, viewer = store.create("solo.viewer", "viewer")
+    limit = M.RateLimit(per_minute=1)
+    app = Starlette(routes=[Route("/mcp", endpoint=M.MCPAuth(_ok, "shared", [], limit),
+                                  methods=["POST"])])
+    c = TestClient(app)
+    assert c.post("/mcp", headers={"Authorization": f"Bearer {analyst}"}).status_code == 200
+    assert c.post("/mcp", headers={"X-API-Key": viewer}).status_code == 403
+    assert c.post("/mcp", headers={"X-API-Key": "shared"}).status_code == 200  # own bucket
+    assert c.post("/mcp", headers={"X-API-Key": analyst}).status_code == 429

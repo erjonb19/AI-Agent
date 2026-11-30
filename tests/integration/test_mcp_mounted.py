@@ -100,3 +100,64 @@ def test_mcp_calls_land_in_the_api_audit_log(client, tmp_path):
     # and, as for /raw-sql, the audit line holds counts, never rows
     assert all("rows" not in json.dumps(e.get("execution_result") or {}) for e in lines)
 
+
+
+# ---- item 22: per-user keys on /mcp -----------------------------------------
+
+
+@pytest.fixture
+def keys(client, tmp_path):
+    import app as app_module
+    import user_keys
+
+    store = user_keys.KeyStore(str(tmp_path / "keys.sqlite"))
+    app_module._STATE["key_store"] = store  # the mount reads the API's store
+    return store
+
+
+def _audit(tmp_path):
+    import app as app_module
+
+    rt = app_module._STATE.get("runtime")
+    if rt is not None and getattr(rt, "audit_logger", None) is not None:
+        rt.audit_logger.flush()
+    return [json.loads(line) for f in (tmp_path / "audit").glob("*.jsonl")
+            for line in f.read_text().splitlines() if line.strip()]
+
+
+def test_an_analyst_key_works_on_mcp_and_the_audit_names_the_user(client, keys, tmp_path):
+    _, key = keys.create("mcp.analyst", "analyst")
+    assert rpc(client, "initialize", INIT, key=key).status_code == 200
+    ok = rpc(client, "tools/call", {"name": "query_analytics", "arguments": {
+        "sql": "SELECT COUNT(*) AS n FROM gold_hospital_profile"}}, key=key, rid=2).json()
+    assert json.loads(ok["result"]["content"][0]["text"])["rows"][0]["n"] > 0
+    tool = [e for e in _audit(tmp_path) if e.get("capability") == "analytics.query_aggregate"]
+    assert tool and all(e["principal"].startswith("user:mcp.analyst:") for e in tool)
+
+
+def test_a_viewer_key_is_refused_on_mcp_and_audited(client, keys, tmp_path):
+    _, key = keys.create("mcp.viewer", "viewer")
+    r = rpc(client, "initialize", INIT, key=key)
+    assert r.status_code == 403 and "needs analyst" in r.text
+    refused = [e for e in _audit(tmp_path) if e["event_type"] == "access_refused"]
+    assert refused and refused[-1]["principal"].startswith("user:mcp.viewer:")
+    assert refused[-1]["context"] == {"path": "/mcp", "role": "viewer", "needed": "analyst"}
+
+
+def test_a_revoked_key_is_refused_on_mcp_at_once(client, keys):
+    key_id, key = keys.create("mcp.gone", "analyst")
+    assert rpc(client, "initialize", INIT, key=key).status_code == 200
+    keys.revoke(key_id)
+    assert rpc(client, "initialize", INIT, key=key).status_code == 401
+
+
+def test_an_unreadable_key_store_refuses_on_mcp(client, keys, monkeypatch):
+    _, key = keys.create("mcp.down", "analyst")
+
+    def down(*a, **k):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(keys, "lookup", down)
+    assert rpc(client, "initialize", INIT, key=key).status_code == 503
+    # the shared MCP key still works: only user keys need the store
+    assert rpc(client, "initialize", INIT).status_code == 200

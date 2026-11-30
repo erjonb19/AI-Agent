@@ -528,7 +528,7 @@ since step 14) and a `last_hash`. **Write the date and `last_hash` in your notes
 repo): that is your anchor.
 
 **B. Restore test (optional tools: the PostgreSQL client tools).** Installing them is your
-call: the official installer from postgresql.org, choosing only "Command Line Tools", at a
+call: the official installer from postgresql.org, choosing only "Command Line Tools" (it includes `pg_dump`, `pg_restore` and `psql`), at a
 major version at least Neon's (the project dashboard shows it). Then, in the same window:
 
 ```powershell
@@ -553,7 +553,7 @@ refuses deletes:
 psql $env:STATE_DB_URL -c "DELETE FROM audit_events WHERE seq = 1"
 ```
 
-It should fail with an error naming `audit_events_append_only`.
+It should fail with `audit_events is append-only` (psql's CONTEXT line names the trigger function `audit_events_append_only`).
 
 Clean up: delete the `restore_test` database in the Neon console (it is only the test copy;
 the app never uses it), delete `$HOME\gca-audit-test.dump` (it holds approval reasons and

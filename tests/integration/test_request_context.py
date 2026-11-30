@@ -19,6 +19,8 @@ KEY = "test-key"
 GOOD = {"X-API-Key": KEY}
 SQL = {"sql": "SELECT count(*) AS n FROM gold_hospital_profile"}
 FP = "api:" + hashlib.sha256(KEY.encode()).hexdigest()[:8]
+MCP_KEY = "mcp-context-key"
+MCP_FP = "mcp:" + hashlib.sha256(MCP_KEY.encode()).hexdigest()[:8]
 
 
 @pytest.fixture
@@ -34,7 +36,7 @@ def client(tmp_path, monkeypatch):
         "RATE_LIMIT_READ": "100000/minute",
     }.items():
         monkeypatch.setenv(k, str(v))
-    monkeypatch.delenv("MCP_API_KEY", raising=False)
+    monkeypatch.setenv("MCP_API_KEY", MCP_KEY)  # MCP's own key (audit item 42)
     import importlib
 
     import src.tools.base as tool_base
@@ -121,7 +123,7 @@ def test_mcp_calls_are_attributed_too(client, tmp_path):
     h = {
         "Accept": "application/json, text/event-stream",
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {KEY}",
+        "Authorization": f"Bearer {MCP_KEY}",
     }
     r = client.post("/mcp/", json=body, headers=h)
     if r.status_code in (404, 503):
@@ -130,7 +132,7 @@ def test_mcp_calls_are_attributed_too(client, tmp_path):
     rid = r.headers["x-request-id"]
     events = [e for e in _audit(tmp_path) if e.get("request_id") == rid]
     assert events, _audit(tmp_path)
-    assert all(e["principal"] == FP and e["source_ip"] == "testclient" for e in events)
+    assert all(e["principal"] == MCP_FP and e["source_ip"] == "testclient" for e in events)
 
 
 def test_outside_a_request_the_fields_are_empty(tmp_path):

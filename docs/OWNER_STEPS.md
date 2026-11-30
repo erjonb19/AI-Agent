@@ -576,3 +576,37 @@ Remove-Item Env:STATE_DB_URL
 Then tell the agent "step 16 done" with the row count and whether each check passed (never
 the connection strings). If you skip part B, say so: item 39 then stays open on the restore
 test alone.
+
+---
+
+## [ ] 17. Choose how MCP clients sign in on the deploy (backlog item 42)
+
+**Why:** `/mcp` no longer accepts the deploy's `API_KEY` (audit item 42: one leaked key must
+not open both the API and MCP). An MCP client now needs either a per-user key of role analyst
+or higher (step 15 made one), or a separate shared `MCP_API_KEY`. Pick one:
+
+**A. Per-user keys only (simplest; recommended).** Do nothing on Render. Give each MCP user
+their own analyst key (`python user_keys.py create <name> analyst`, as in step 15). Check it:
+
+```powershell
+$f = Get-ChildItem "$HOME\.gca\keys\analyst.one-*.key" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$h = @{ "Authorization" = "Bearer " + (Get-Content $f.FullName -Raw).Trim(); "Accept" = "application/json, text/event-stream" }
+$b = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}'
+(Invoke-WebRequest -Method Post -Uri https://governed-clinical-agent.onrender.com/mcp -Headers $h -ContentType application/json -Body $b -UseBasicParsing).StatusCode
+```
+
+It should print `200`.
+
+**B. A shared MCP key as well.** Make a new random key on your laptop (not shown on screen,
+copied to the clipboard):
+
+```powershell
+$bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+[Convert]::ToBase64String($bytes).TrimEnd("=").Replace("+","-").Replace("/","_") | Set-Clipboard
+```
+
+Render dashboard -> your service -> **Environment** -> add `MCP_API_KEY` -> paste -> **Save,
+rebuild and deploy**. It must differ from `API_KEY` (an equal one is ignored). Rotate it the
+same way whenever it may have leaked.
+
+Then tell the agent "step 17 done, A" or "step 17 done, B".

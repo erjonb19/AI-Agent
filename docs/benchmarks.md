@@ -84,3 +84,48 @@ The weekly SLO check (`slo.py`) passed on it.
 | 20 | 346.2 ms | 430.3 ms | 455.1 ms | 55.2 req/s |
 
 The runner is faster than the session sandbox, and the shape is the same: flat throughput and latency growing with users.
+
+## Two replicas behind a balancer (backlog item 21, 2026-11-30)
+
+`python scripts/load_test.py --users 1 5 20 --requests 200 [--state-db-url <scratch Postgres>] [--replicas 2]`,
+recorded answers (`PLANNER_PROVIDER=replay`, `LLM_CACHE=0`), on a 4-CPU Linux container (Python 3.13),
+with the API processes, the balancer (`scripts/lb.py`), the Postgres 16 server and the load
+generator all on the same 4 CPUs. The two-replica setup was run twice and agreed (33.6 and 33.9
+req/s at 20 users). The raw outputs (`--json`) are committed in `docs/measurements/replicas_2026-11-30_*.json`.
+
+| setup | 1 user p50 / p95 | 5 users p50 / p95 | 20 users p50 / p95 | throughput 1 / 5 / 20 users |
+|---|---|---|---|---|
+| 1 process, state in local SQLite (as the load test always ran) | 16.9 / 22.3 ms | 103.5 / 141.0 ms | 397.0 / 430.9 ms | 56.5 / 46.4 / 50.1 req/s |
+| 1 process, state in Postgres | 64.1 / 91.1 ms | 224.6 / 303.7 ms | 943.2 / 1050.0 ms | 15.0 / 21.5 / 21.0 req/s |
+| 2 replicas + `scripts/lb.py`, shared Postgres | 59.4 / 71.4 ms | 140.3 / 194.5 ms | 574.0 / 705.0 ms | 16.5 / 34.0 / 33.6 req/s |
+
+What this shows, and what it does not:
+
+- **The shared state store is the big cost, not the second hop.** Moving state from local
+  SQLite to Postgres cut throughput from 50 to 21 req/s at 20 users: every `/query` now makes
+  network round trips for the graph checkpoints (one per step, `PostgresSaver`), the model
+  budget (charge and settle), and the background audit writer. On Render the store is Neon in
+  the same AWS region over TLS, so its round trips are longer than this local socket.
+- **A second replica helps once state is shared:** 21 -> 34 req/s at 20 users (about 1.6x) on
+  the same Postgres, and p50 at 20 users 943 -> 574 ms. It is not 2x because both replicas,
+  the balancer, Postgres and the load generator share 4 CPUs here.
+- Two replicas on Postgres are still slower than one process on local SQLite (34 vs 50 req/s).
+  Durable state costs throughput; that is the trade item 19 made for an approval queue that
+  survives a redeploy.
+
+**At 10x and 100x** (reasoning, not measured):
+
+- **10x** (a few hundred req/s of recorded answers; real model calls would hit the providers'
+  rate limits long before this): more replicas behind a real balancer, and the checkpoint
+  traffic trimmed -- the `/query` graph needs its checkpoints only to resume a failed run, so
+  checkpointing only `/propose` (the one graph that parks at an interrupt) would remove most of
+  the per-request writes. The trace file would move off the shared volume (one host only) to
+  Postgres or an OTLP collector, since SQLite cannot be shared across hosts.
+- **100x**: the data backend becomes the limit. Each replica reads the hospital Gold from a
+  local DuckDB file (read-only, so a copy per replica scales out), but a shared, larger dataset
+  belongs in Databricks SQL (`DATA_BACKEND=databricks`, verified once), which moves query cost
+  to the warehouse. The per-replica in-memory pieces (rate-limit windows, the failed-key
+  counter, the answer cache) would need a shared store too, or the limits loosen by the
+  replica count.
+
+The deploy runs one instance on Render's free plan; nothing here changes it.

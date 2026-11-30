@@ -1,0 +1,87 @@
+# docker-compose.replicas.yml -- two API replicas behind a round-robin
+# balancer, sharing one Postgres and one trace volume (backlog item 21):
+#
+#   API_KEY=change-me MCP_API_KEY=change-me-too GEMINI_API_KEY=... \
+#     docker compose -f docker-compose.replicas.yml up --build
+#
+# Then http://localhost:8000/ui; each response's X-Served-By header names the
+# replica (a or b) that answered. What they share:
+#   * Postgres (STATE_DB_URL): approvals and their decision chain, both graphs'
+#     checkpoints (a run parked on one replica resumes on the other), per-user
+#     keys, the model budgets, feedback, and the audit_events table;
+#   * the `traces` volume (/app/logs): the one SQLite trace file (TRACE_DB), so /traces
+#     shows every run from either replica (fine on one host; across hosts
+#     traces would need a shared store, see docs/benchmarks.md).
+# Per replica, on purpose: the answer cache, rate-limit windows and the
+# failed-key counter (in memory), and the JSONL copy of the audit log (its own
+# folder on the volume, so one replica's retention sweep never removes the other's).
+#
+# The balancer is scripts/lb.py from the same image (httpx + uvicorn, no new
+# image). CI runs the same topology as processes on every push
+# (.github/workflows/e2e.yml, job ui-e2e-replicas); this file is for a local run.
+
+x-api: &api
+  build: .
+  environment: &api-env
+    API_KEY: ${API_KEY:?set API_KEY}
+    MCP_API_KEY: ${MCP_API_KEY:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    PLANNER_PROVIDER: ${PLANNER_PROVIDER:-gemini}
+    PLANNER_MIN_INTERVAL_SEC: "5"
+    STATE_DB_URL: postgresql://gca:gca-local-only@postgres:5432/gca
+    TRACE_DB: /app/logs/traces.sqlite
+    # trusted proxy hops: the compose network's private ranges, which hold the
+    # balancer -- and also Docker's gateway, so on this local setup a client on the
+    # host can set X-Forwarded-For. Fine for a local run; not a deploy setting.
+    FORWARDED_ALLOW_IPS: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
+  volumes:
+    - traces:/app/logs   # owned by the image's app user, so the volume is too
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657   # as in CI (audit item 50)
+    environment:
+      POSTGRES_USER: gca
+      POSTGRES_PASSWORD: gca-local-only   # local container only; never a real secret
+      POSTGRES_DB: gca
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "gca"]
+      interval: 5s
+      retries: 10
+
+  api-a:
+    <<: *api
+    environment:
+      <<: *api-env
+      REPLICA_NAME: a
+      AUDIT_LOG_DIR: /app/logs/audit-a   # each replica's own JSONL (its retention sweep)
+
+  api-b:
+    <<: *api
+    environment:
+      <<: *api-env
+      REPLICA_NAME: b
+      AUDIT_LOG_DIR: /app/logs/audit-b
+    depends_on:
+      api-a:
+        condition: service_healthy   # a creates the shared tables first
+
+  lb:
+    build: .
+    command: ["python", "scripts/lb.py", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      LB_UPSTREAMS: http://api-a:8000,http://api-b:8000
+    healthcheck:
+      disable: true   # the image's check is the API's; the balancer has none of its own
+    ports:
+      - "8000:8000"
+    depends_on:
+      - api-a
+      - api-b
+
+volumes:
+  traces:

@@ -720,6 +720,10 @@ Built, working and checked, one backlog item at a time (`docs/BACKLOG.md`,
   record, phone and SSN numbers, emails and zip codes in an audit line's reason and named free-text
   fields (a critic's issues, a reviewer's comment, an error, a prompt) are replaced by a label before
   it is written; SQL is left as SQL, and names are not found, so hosted traces still get only the question's hash.
+- [x] **Two replicas** (backlog item 21): two API processes behind `scripts/lb.py` share one Postgres
+  and one trace file; the UI E2E passes through either on every push (`ui-e2e-replicas`), and
+  `docker-compose.replicas.yml` runs it locally. Measured: about 1.6x one replica's throughput on
+  the same Postgres (`docs/benchmarks.md`). The deploy stays one instance.
 - [x] **Per-user keys and roles on the deploy** (backlog items 22 and 56): hashed keys with roles,
   revoked at once, per-key daily model caps, on the API and on `/mcp`; keys made on the deploy's
   Neon database by the owner on 2026-11-30 (owner step 15).

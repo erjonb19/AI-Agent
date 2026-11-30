@@ -48,39 +48,77 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+REPLICAS = os.environ.get("E2E_REPLICAS", "1") == "2"   # item 21: two replicas behind scripts/lb.py
+MCP_KEY = "e2e-mcp-key"
+
+
+def _wait(base, proc, logfile, deadline=90):
+    end = time.time() + deadline
+    while True:
+        try:
+            return httpx.get(base + "/health", timeout=2).json()
+        except httpx.HTTPError:
+            if proc.poll() is not None or time.time() > end:
+                proc.kill()
+                raise RuntimeError(open(logfile).read())
+            time.sleep(0.5)
+
+
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
+    """One API process; or, with E2E_REPLICAS=2, two replicas behind the round-
+    robin balancer (scripts/lb.py), sharing one Postgres (E2E_STATE_DB_URL) for
+    approvals, checkpoints, keys and feedback, and one trace file, so every
+    test below runs through either replica (item 21)."""
     tmp = tmp_path_factory.mktemp("api")
-    port = _free_port()
     env = {**os.environ,
            "PLANNER_PROVIDER": "replay", "ALLOW_REPLAY": "1", "API_KEY": KEY, "QUERY_MODE": "graph",
-           "UI_PREFILL_KEY": "1",
+           "MCP_API_KEY": MCP_KEY, "UI_PREFILL_KEY": "1",
            "PLANNER_MIN_INTERVAL_SEC": os.environ.get("PLANNER_MIN_INTERVAL_SEC", "0"),
            "TRACE_DB": str(tmp / "traces.sqlite"), "CHECKPOINT_DB": str(tmp / "cp.sqlite"),
            "APPROVALS_DB": str(tmp / "approvals.sqlite"), "AUDIT_LOG_DIR": str(tmp / "audit"),
            "PLANNER_METRICS_LOG": str(tmp / "metrics.jsonl"), "PLANNER_SCHEMA": "hospital",
            "FEEDBACK_DB": str(tmp / "feedback.sqlite")}
-    log = open(tmp / "server.log", "w")
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--port", str(port)],
-                            cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
-    base = f"http://127.0.0.1:{port}"
-    deadline = time.time() + 90
-    while True:
-        try:
-            h = httpx.get(base + "/health", timeout=2).json()
-            break
-        except httpx.HTTPError:
-            if proc.poll() is not None or time.time() > deadline:
-                proc.kill()
-                raise RuntimeError(open(tmp / "server.log").read())
-            time.sleep(0.5)
-    assert h["planner_enabled"] and h["query_mode"] == "graph", h
+    env.pop("STATE_DB_URL", None)
+    procs = []
+    names = ["a", "b"] if REPLICAS else [None]
+    if REPLICAS:
+        url = os.environ.get("E2E_STATE_DB_URL", "")
+        if not url:
+            pytest.fail("E2E_REPLICAS=2 needs E2E_STATE_DB_URL (a Postgres the replicas share)")
+        env.update({"STATE_DB_URL": url, "FORWARDED_ALLOW_IPS": "127.0.0.1"})
+    bases = []
+    for name in names:   # one after the other: the first creates the shared tables
+        port = _free_port()
+        # each replica its own JSONL audit folder (its retention sweep is per folder)
+        penv = dict(env, REPLICA_NAME=name, AUDIT_LOG_DIR=str(tmp / f"audit-{name}")) if name else env
+        logfile = tmp / f"server-{name or 'one'}.log"
+        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--port", str(port)],
+                                cwd=ROOT, env=penv, stdout=open(logfile, "w"),
+                                stderr=subprocess.STDOUT)
+        procs.append(proc)
+        base = f"http://127.0.0.1:{port}"
+        h = _wait(base, proc, logfile)
+        assert h["planner_enabled"] and h["query_mode"] == "graph", h
+        bases.append(base)
+    if REPLICAS:
+        port = _free_port()
+        logfile = tmp / "lb.log"
+        lb = subprocess.Popen([sys.executable, "scripts/lb.py", "--port", str(port)], cwd=ROOT,
+                              env=dict(os.environ, LB_UPSTREAMS=",".join(bases)),
+                              stdout=open(logfile, "w"), stderr=subprocess.STDOUT)
+        procs.append(lb)
+        base = f"http://127.0.0.1:{port}"
+        _wait(base, lb, logfile)
+    else:
+        base = bases[0]
     yield base
-    proc.terminate()
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    for proc in procs:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def _ask(page, base, question):
@@ -266,3 +304,46 @@ def test_8_a_first_time_visitor_with_no_key_gets_an_answer_in_one_click(page, se
     text = page.locator("#ovAnswer").inner_text()
     assert any(ch.isdigit() for ch in text) and "Unavailable" not in text
     assert failed == [] and errors == [], (failed, errors)
+
+
+@pytest.mark.skipif(not REPLICAS, reason="two replicas only (E2E_REPLICAS=2, item 21)")
+def test_9_two_replicas_share_approvals_traces_and_mcp(server):
+    """Item 21's Done-when: a request routed to either replica sees the same
+    approvals and traces, and /mcp works through the balancer too."""
+    h = {"X-API-Key": KEY}
+    seen = {httpx.get(server + "/health").headers.get("x-served-by") for _ in range(6)}
+    assert seen == {"a", "b"}, seen       # the balancer reaches both
+    p = httpx.post(server + "/propose", headers=h, json={"question": PROPOSE,
+                                                         "proposed_by": "e2e-proposer"},
+                   timeout=60).json()
+    assert p["status"] == "pending_approval", p
+    for path in (f"/approvals/{p['approval_id']}", f"/traces/{p['trace_id']}"):
+        served = set()
+        for _ in range(6):
+            r = httpx.get(server + path, headers=h, timeout=10)
+            assert r.status_code == 200, (path, r.status_code, r.text[:200])
+            served.add(r.headers.get("x-served-by"))
+        assert served == {"a", "b"}, (path, served)
+    # the decision on one replica resumes the graph parked by the other
+    d = httpx.post(server + f"/approvals/{p['approval_id']}", headers=h, timeout=60,
+                   json={"decision": "reject", "decided_by": "e2e-reviewer",
+                         "reason": "two-replica check"}).json()
+    assert d["status"] == "resumed" and d["still_pending"] is False and not d["committed"], d
+    assert d["approval_record"]["status"] == "rejected", d["approval_record"]
+    rpc = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+           "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                      "clientInfo": {"name": "e2e", "version": "0"}}}
+    mh = {"Authorization": f"Bearer {MCP_KEY}", "Accept": "application/json, text/event-stream"}
+    served = set()
+    for _ in range(4):
+        r = httpx.post(server + "/mcp", headers=mh, json=rpc, timeout=10)
+        assert r.status_code == 200, r.text[:200]
+        served.add(r.headers.get("x-served-by"))
+    assert served == {"a", "b"}, served
+    call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "query_analytics",
+                       "arguments": {"sql": "SELECT count(*) AS n FROM gold_hospital_profile"}}}
+    import json as _json
+    for _ in range(2):   # a guarded tool call through either replica
+        out = httpx.post(server + "/mcp", headers=mh, json=call, timeout=30).json()
+        assert _json.loads(out["result"]["content"][0]["text"])["rows"][0]["n"] > 0, out

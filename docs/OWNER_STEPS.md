@@ -505,3 +505,64 @@ person, so with it any typed name can propose or decide (recorded as `self-asser
 To take a key away: `python user_keys.py revoke <key_id>` (refused on the next request). To
 replace one: `python user_keys.py rotate <key_id>`. Then tell the agent "step 15 done".
 
+---
+
+## [ ] 16. Check the audit chain on Neon and test a restore (backlog item 39; after step 14)
+
+**Why:** since step 14 every audit event also goes to the append-only, hash-chained
+`audit_events` table in Neon. Item 39 is done once two things are shown on the real database:
+the chain verifies, and a dump of it restores into an empty database that still verifies and
+still refuses deletes. Part A needs only the repo; part B needs the PostgreSQL client tools.
+Full background: `docs/runbooks/audit-restore.md`.
+
+**A. Verify the chain (read-only, safe on the live database).** In the repo folder:
+
+```powershell
+$s = Read-Host "Neon direct connection string" -AsSecureString
+$env:STATE_DB_URL = [System.Net.NetworkCredential]::new("", $s).Password
+python audit_store.py verify
+```
+
+It should print `{"ok": true, "rows": N, ...}` with N above 0 (the deploy has written events
+since step 14) and a `last_hash`. **Write the date and `last_hash` in your notes** (not in the
+repo): that is your anchor.
+
+**B. Restore test (optional tools: the PostgreSQL client tools).** Installing them is your
+call: the official installer from postgresql.org, choosing only "Command Line Tools", at a
+major version at least Neon's (the project dashboard shows it). Then, in the same window:
+
+```powershell
+pg_dump --format=custom --no-owner --dbname=$env:STATE_DB_URL --file="$HOME\gca-audit-test.dump"
+```
+
+In the Neon console: **Databases -> New database**, name it `restore_test`, in the same
+project and branch (not a new branch). Copy its **direct** connection string, then:
+
+```powershell
+$t = Read-Host "restore_test direct connection string" -AsSecureString
+$env:STATE_DB_URL = [System.Net.NetworkCredential]::new("", $t).Password
+pg_restore --no-owner --dbname=$env:STATE_DB_URL "$HOME\gca-audit-test.dump"
+python audit_store.py verify --anchor <the last_hash from part A>
+```
+
+It should print `"ok": true` with the same row count as part A (or more rows in part A if
+the deploy wrote events in between; the anchor must be found). Then check the copy still
+refuses deletes:
+
+```powershell
+psql $env:STATE_DB_URL -c "DELETE FROM audit_events WHERE seq = 1"
+```
+
+It should fail with an error naming `audit_events_append_only`.
+
+Clean up: delete the `restore_test` database in the Neon console (it is only the test copy;
+the app never uses it), delete `$HOME\gca-audit-test.dump` (it holds approval reasons and
+client addresses), and run:
+
+```powershell
+Remove-Item Env:STATE_DB_URL
+```
+
+Then tell the agent "step 16 done" with the row count and whether each check passed (never
+the connection strings). If you skip part B, say so: item 39 then stays open on the restore
+test alone.

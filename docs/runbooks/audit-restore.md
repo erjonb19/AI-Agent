@@ -70,7 +70,7 @@ The restore brings back the triggers with the table, so the restored copy is app
 |---|---|---|---|
 | 2026-11-24 | Local Postgres 16.15 (this repo's test container), not Neon | 50, written in two batches | `pg_dump --format=custom` (7,210 bytes), then `pg_restore --no-owner` into an empty database. `verify`: `{"ok": true, "rows": 50, "first_bad_seq": null}`. A `DELETE` on the restored table was refused by `audit_events_append_only()`. |
 
-A restore test against the real Neon database waits for owner step 14. Add a row here when it is done.
+A restore test against the real Neon database is owner step 16 (`docs/OWNER_STEPS.md`; step 14 is done). Add a row here when it is done.
 
 ## What this does not protect against
 

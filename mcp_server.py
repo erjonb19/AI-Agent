@@ -604,7 +604,7 @@ class MCPAuth:
             ok = given is not None and hmac.compare_digest(given.encode(), self.key.encode())
             throttled = FAILURES.lockout and FAILURES.throttled(peer)
             if not ok:
-                FAILURES.record(peer, scope.get("path", ""), "mcp")
+                FAILURES.record(peer, "/mcp", "mcp")  # not the typed path (review of #188)
             if throttled:
                 return await _json(send, 429, {"detail": "too many failed API key attempts"},
                                    [(b"retry-after", str(FAILURES.retry_after(peer)).encode())])

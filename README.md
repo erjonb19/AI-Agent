@@ -950,9 +950,11 @@ A working reference implementation, described plainly:
   the agent stays paused, so whoever inherits it can still approve it and have
   the action run. Every hop is kept in an `approval_events` chain.
 - MCP over Streamable HTTP — `python mcp_server.py --transport http` standalone,
-  and mounted in the API at `/mcp`. API-key auth (`MCP_API_KEY`, falling back to
-  `API_KEY`; `X-API-Key` or `Authorization: Bearer`), an Origin check against DNS
-  rebinding, and it refuses to start without a key. Not OAuth 2.1. An E2E job
+  and mounted in the API at `/mcp`. Key auth (`X-API-Key` or `Authorization: Bearer`): a
+  distinct `MCP_API_KEY` or a per-user key of role analyst or higher. There is no fallback
+  to `API_KEY` (audit item 42), an `MCP_API_KEY` equal to `API_KEY` is ignored, and the
+  mount without `MCP_API_KEY` takes per-user keys only. An Origin check guards against DNS
+  rebinding, and the standalone server refuses to start without `MCP_API_KEY`. Not OAuth 2.1. An E2E job
   connects over stdio, standalone HTTP and `/mcp` on every push.
 - The analytics capability is exposed over MCP — `query_analytics` and
   `analytics_schema` in `mcp_server.py`, mediated by the same policy engine and

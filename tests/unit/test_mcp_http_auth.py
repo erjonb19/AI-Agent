@@ -25,8 +25,9 @@ async def _ok(scope, receive, send):
     await send({"type": "http.response.body", "body": b"through"})
 
 
-def client(key, origins=None):
-    app = Starlette(routes=[Route("/mcp", endpoint=M.MCPAuth(_ok, key, origins or []),
+def client(key, origins=None, open_access=False):
+    app = Starlette(routes=[Route("/mcp", endpoint=M.MCPAuth(_ok, key, origins or [],
+                                                              open_access=open_access),
                                   methods=["POST"])])
     return TestClient(app)
 
@@ -63,17 +64,36 @@ def test_local_and_listed_origins_are_allowed():
 
 
 def test_open_access_lets_requests_through_but_still_checks_origin():
-    c = client(None)
+    c = client(None, open_access=True)
     assert c.post("/mcp").text == "through"
     assert c.post("/mcp", headers={"Origin": "https://evil.example"}).status_code == 403
 
 
-def test_the_key_falls_back_from_mcp_api_key_to_api_key(monkeypatch):
+def test_there_is_no_fallback_to_api_key_and_the_keys_must_differ(monkeypatch):
+    """Audit item 42: MCP_API_KEY only, never API_KEY, and not equal to it."""
     monkeypatch.delenv("MCP_API_KEY", raising=False)
     monkeypatch.setenv("API_KEY", "api")
-    assert M.mcp_key() == "api"
+    assert M.mcp_key() is None
+    monkeypatch.setenv("MCP_API_KEY", "api")
+    assert M.mcp_key() is None  # the same secret as API_KEY is ignored
     monkeypatch.setenv("MCP_API_KEY", "mcp")
     assert M.mcp_key() == "mcp"
+
+
+def test_no_shared_key_is_closed_not_open():
+    """A missing MCP key never means open access: only per-user keys get in."""
+    c = client(None)
+    assert c.post("/mcp").status_code == 401
+    assert c.post("/mcp", headers={"X-API-Key": "anything"}).status_code == 401
+    assert c.post("/mcp", headers={"X-API-Key": ""}).status_code == 401
+
+
+def test_http_refuses_to_start_with_only_the_api_key(monkeypatch):
+    monkeypatch.delenv("MCP_API_KEY", raising=False)
+    monkeypatch.setenv("API_KEY", "api")
+    monkeypatch.delenv("ALLOW_OPEN_ACCESS", raising=False)
+    with pytest.raises(SystemExit, match="REFUSING TO START"):
+        M.resolve_http_key()
 
 
 def test_http_refuses_to_start_without_a_key(monkeypatch):
@@ -157,7 +177,8 @@ def test_mounted_calls_use_the_host_lock(monkeypatch):
 
 def test_under_open_access_the_limit_keys_on_the_peer_not_a_header():
     limit = M.RateLimit(per_minute=2)
-    app = Starlette(routes=[Route("/mcp", endpoint=M.MCPAuth(_ok, None, [], limit), methods=["POST"])])
+    app = Starlette(routes=[Route("/mcp", endpoint=M.MCPAuth(_ok, None, [], limit, open_access=True),
+                                  methods=["POST"])])
     c = TestClient(app)
     codes = [c.post("/mcp", headers={"X-API-Key": f"made-up-{i}"}).status_code for i in range(3)]
     assert codes == [200, 200, 429]
@@ -243,7 +264,7 @@ def test_the_standalone_server_names_the_user_on_every_audit_event(tmp_path, mon
         async def run(self):
             yield
 
-    monkeypatch.setattr(M, "build_http_handler", lambda key: (_NoManager(), M.MCPAuth(tool, key, [])))
+    monkeypatch.setattr(M, "build_http_handler", lambda key, open_access=False: (_NoManager(), M.MCPAuth(tool, key, [])))
     with TestClient(M.build_standalone_app("shared")) as c:
         assert c.post("/mcp", headers={"X-API-Key": analyst}).status_code == 200
     assert seen.get("principal", "").startswith("user:solo.audit:"), seen

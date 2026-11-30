@@ -19,6 +19,7 @@ H = {"X-API-Key": "test-key"}
 def client(tmp_path, monkeypatch):
     for k, v in {
         "API_KEY": "test-key",
+        "MCP_API_KEY": "mcp-test-key",
         "TRACE_DB": tmp_path / "t.sqlite",
         "CHECKPOINT_DB": tmp_path / "c.sqlite",
         "APPROVALS_DB": tmp_path / "a.sqlite",
@@ -115,7 +116,7 @@ def test_a_chunked_oversized_mcp_body_is_refused_with_413(client):
         "/mcp/",
         content=_chunks(total),
         headers={
-            **H,
+            "X-API-Key": "mcp-test-key",  # MCP's own key (audit item 42)
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         },

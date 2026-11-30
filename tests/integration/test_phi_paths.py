@@ -52,7 +52,7 @@ def client(tmp_path, monkeypatch):
     if not os.path.exists(GOLD):
         pytest.skip("hospital Gold not built")
     fhir = build(str(tmp_path / "fhir.duckdb"))
-    for k, v in {"API_KEY": "test-key", "FHIR_GOLD_DB": fhir, "TRACE_DB": tmp_path / "t.sqlite",
+    for k, v in {"API_KEY": "test-key", "MCP_API_KEY": "mcp-test-key", "FHIR_GOLD_DB": fhir, "TRACE_DB": tmp_path / "t.sqlite",
                  "CHECKPOINT_DB": tmp_path / "c.sqlite", "APPROVALS_DB": tmp_path / "a.sqlite",
                  "AUDIT_LOG_DIR": tmp_path / "audit", "PLANNER_METRICS_LOG": tmp_path / "m.jsonl",
                  "QUERY_MODE": "graph"}.items():
@@ -131,7 +131,7 @@ def test_the_approval_flow_refuses_the_leak(client):
 def test_mcp_over_http_refuses_the_leak(client):
     c, _ = client
     accept = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
-              "X-API-Key": "test-key"}
+              "X-API-Key": "mcp-test-key"}  # MCP's own key: API_KEY does not open /mcp (item 42)
     init = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}
     c.post("/mcp", headers=accept, content=json.dumps({"jsonrpc": "2.0", "id": 1,
                                                        "method": "initialize", "params": init}))

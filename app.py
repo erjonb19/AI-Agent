@@ -486,17 +486,18 @@ async def lifespan(app: FastAPI):
         _STATE["approval_store"] = ApprovalStore()   # queue is still readable
         _STATE["approval_error"] = _startup_failure("approvals", e)
     # The MCP server's tools over Streamable HTTP at /mcp (PLAN v2 item 5, D5),
-    # behind MCP_API_KEY (falling back to API_KEY, D6). Optional: without the
-    # mcp package /mcp answers 503 and /health says why. app.py already refused
-    # to start without API_KEY unless ALLOW_OPEN_ACCESS, so a missing key here
-    # means explicit open access, as for the rest of the API.
+    # behind a distinct MCP_API_KEY or a per-user key (no API_KEY fallback since
+    # audit item 42; without MCP_API_KEY, per-user keys only). Optional: without
+    # the mcp package /mcp answers 503 and /health says why. Open access only
+    # where the whole API is open (no API_KEY and ALLOW_OPEN_ACCESS).
     async with AsyncExitStack() as stack:
         try:
             import mcp_server
             # same audit trail as /query and /raw-sql; no shared lock (each
             # execution opens its own DuckDB cursor, backlog item 20)
             mcp_server.attach_host(audit_logger=audit, key_store=_key_store)
-            manager, handler = mcp_server.build_http_handler(mcp_server.mcp_key())
+            manager, handler = mcp_server.build_http_handler(
+                mcp_server.mcp_key(), open_access=not API_KEY and ALLOW_OPEN_ACCESS)
             await stack.enter_async_context(manager.run())
             _STATE["mcp_http"] = handler
         except Exception as e:

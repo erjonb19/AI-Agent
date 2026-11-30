@@ -16,11 +16,14 @@ Run:
 
 The FastAPI service also serves the same tools at /mcp (app.py, PLAN v2 D5).
 
-HTTP AUTH (PLAN v2 item 5). Every HTTP request needs the key, as `X-API-Key: <key>`
-or `Authorization: Bearer <key>`, compared in constant time. The key is
-MCP_API_KEY, falling back to API_KEY (D6). Without either the HTTP transport
-refuses to start, unless ALLOW_OPEN_ACCESS=true (local dev only) -- the same rule
-as app.py. A request carrying a browser Origin must come from an allowed origin
+HTTP AUTH (PLAN v2 item 5). Every HTTP request needs a key, as `X-API-Key: <key>`
+or `Authorization: Bearer <key>`, compared in constant time: the shared
+MCP_API_KEY, or a per-user key of role analyst or higher (item 22). Since audit
+item 42 there is NO fallback to the API's API_KEY, and an MCP_API_KEY equal to
+API_KEY is ignored (one leaked key must not open both doors). Mounted in the API
+without MCP_API_KEY, /mcp takes per-user keys only. The standalone HTTP server
+refuses to start without MCP_API_KEY, unless ALLOW_OPEN_ACCESS=true (local dev
+only) -- the same rule as app.py. A request carrying a browser Origin must come from an allowed origin
 (localhost, or MCP_ALLOWED_ORIGINS), the MCP spec's guard against DNS rebinding.
 This is API-key auth. It is NOT OAuth 2.1, which stays on the roadmap.
 
@@ -526,8 +529,15 @@ LOCAL_ORIGINS = ("http://127.0.0.1", "http://localhost", "http://[::1]")
 
 
 def mcp_key() -> Optional[str]:
-    """MCP_API_KEY, else API_KEY (D6): rotate the MCP key on its own if you like."""
-    return os.environ.get("MCP_API_KEY") or os.environ.get("API_KEY") or None
+    """The shared MCP key: MCP_API_KEY only, never the API's API_KEY (audit item
+    42, which replaced D6's fallback). One equal to API_KEY is ignored, with a
+    warning: the two must be distinct so each can be rotated, and leaked, alone."""
+    key = os.environ.get("MCP_API_KEY") or None
+    if key is not None and key == (os.environ.get("API_KEY") or None):
+        print("WARNING: MCP_API_KEY equals API_KEY; ignored. Set a distinct MCP_API_KEY "
+              "or use per-user keys on /mcp.", file=sys.stderr)
+        return None
+    return key
 
 
 def allowed_origins() -> list[str]:
@@ -590,13 +600,16 @@ MCP_ROLE = "analyst"
 
 
 class MCPAuth:
-    """ASGI middleware: Origin check, the API key, then a rate limit. Anything
-    else is refused before the MCP app sees the request. `key=None` means open
-    access, which the callers only allow under ALLOW_OPEN_ACCESS."""
+    """ASGI middleware: Origin check, the key, then a rate limit. Anything else
+    is refused before the MCP app sees the request. `key` is the shared MCP key,
+    or None for none (per-user keys only). `open_access=True` skips the key check
+    altogether; callers set it only under ALLOW_OPEN_ACCESS. A missing key never
+    means open (audit item 42: fail closed)."""
 
     def __init__(self, app, key: Optional[str], origins: Optional[list[str]] = None,
-                 limit: Optional[RateLimit] = None):
+                 limit: Optional[RateLimit] = None, open_access: bool = False):
         self.app, self.key = app, key
+        self.open_access = open_access
         self.origins = allowed_origins() if origins is None else origins
         self.limit = limit or RateLimit()
 
@@ -619,7 +632,7 @@ class MCPAuth:
         # an unchecked header would let a caller mint a fresh bucket per request.
         peer = str((scope.get("client") or ("?",))[0])
         bucket = given
-        if self.key is not None:
+        if not self.open_access:
             # backlog item 35: refused keys are counted and audited per client
             # (auth_failures.py); with AUTH_FAILURE_LOCKOUT, a client past the limit
             # gets 429, before any key is looked up
@@ -629,7 +642,7 @@ class MCPAuth:
                 return await _json(send, 429, {"detail": "too many failed API key attempts"},
                                    [(b"retry-after", str(FAILURES.retry_after(peer)).encode())])
             # bytes: compare_digest raises on a non-ASCII str (review of #179)
-            ok = given is not None and hmac.compare_digest(
+            ok = self.key is not None and given is not None and hmac.compare_digest(
                 given.encode("utf-8", "surrogateescape"), self.key.encode("utf-8"))
             if not ok:
                 import user_keys
@@ -655,7 +668,7 @@ class MCPAuth:
                 FAILURES.record(peer, "/mcp", "mcp")  # not the typed path (review of #188)
                 return await _json(send, 401, {"detail": "missing or invalid API key"},
                                    [(b"www-authenticate", b"Bearer")])
-        client = bucket if self.key is not None else peer
+        client = peer if self.open_access else bucket
         if not self.limit.allow(client):
             return await _json(send, 429, {"detail": "rate limit exceeded"},
                                [(b"retry-after", b"60")])
@@ -686,8 +699,9 @@ async def _json(send, status: int, body: dict, extra_headers=None) -> None:
 
 
 def resolve_http_key() -> Optional[str]:
-    """The key the HTTP transport will require, or None for explicit open access.
-    Refuses to start without one, mirroring app.py's REFUSING TO START."""
+    """The key the standalone HTTP transport will require, or None for explicit
+    open access. Refuses to start without MCP_API_KEY (no API_KEY fallback since
+    audit item 42), mirroring app.py's REFUSING TO START."""
     key = mcp_key()
     if key:
         return key
@@ -696,11 +710,12 @@ def resolve_http_key() -> Optional[str]:
               file=sys.stderr)
         return None
     raise SystemExit(
-        "\nREFUSING TO START: no MCP_API_KEY or API_KEY set for the HTTP transport.\n"
-        "  Set MCP_API_KEY=<secret> (or API_KEY), or ALLOW_OPEN_ACCESS=true for local dev.\n")
+        "\nREFUSING TO START: no MCP_API_KEY set for the HTTP transport (API_KEY is not\n"
+        "  used for MCP). Set a distinct MCP_API_KEY=<secret>, or ALLOW_OPEN_ACCESS=true\n"
+        "  for local dev.\n")
 
 
-def build_http_handler(key: Optional[str]):
+def build_http_handler(key: Optional[str], open_access: bool = False):
     """A fresh (session manager, ASGI handler) pair for Streamable HTTP.
 
     Fresh each time because a session manager can only run once; the FastAPI
@@ -717,7 +732,7 @@ def build_http_handler(key: Optional[str]):
         stateless=HTTP_STATELESS,
         security_settings=HTTP_TRANSPORT_SECURITY,
     )
-    return manager, MCPAuth(StreamableHTTPASGIApp(manager), key)
+    return manager, MCPAuth(StreamableHTTPASGIApp(manager), key, open_access=open_access)
 
 
 def build_standalone_app(key: Optional[str]):
@@ -727,7 +742,8 @@ def build_standalone_app(key: Optional[str]):
     from starlette.responses import JSONResponse
     from starlette.routing import Route
 
-    manager, handler = build_http_handler(key)
+    # resolve_http_key() returns None only under ALLOW_OPEN_ACCESS
+    manager, handler = build_http_handler(key, open_access=key is None)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):

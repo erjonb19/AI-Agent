@@ -161,3 +161,31 @@ def test_an_unreadable_key_store_refuses_on_mcp(client, keys, monkeypatch):
     assert rpc(client, "initialize", INIT, key=key).status_code == 503
     # the shared MCP key still works: only user keys need the store
     assert rpc(client, "initialize", INIT).status_code == 200
+
+
+# ---- audit item 42: no fallback to API_KEY ----------------------------------
+
+
+@pytest.fixture
+def no_mcp_key(client, monkeypatch, tmp_path):
+    """The app restarted with API_KEY but no MCP_API_KEY (the deploy until the
+    owner sets one): /mcp takes per-user keys only."""
+    monkeypatch.delenv("MCP_API_KEY", raising=False)
+    import app as app_module
+    import src.tools.base as tool_base
+    import user_keys
+
+    tool_base._TOOL_REGISTRY.pop("analytics.query_aggregate", None)
+    importlib.reload(app_module)
+    with TestClient(app_module.app) as c:
+        store = user_keys.KeyStore(str(tmp_path / "keys2.sqlite"))
+        app_module._STATE["key_store"] = store
+        yield c, store
+
+
+def test_without_mcp_api_key_the_api_key_does_not_open_mcp(no_mcp_key):
+    c, store = no_mcp_key
+    assert rpc(c, "initialize", INIT, key="api-key").status_code == 401
+    assert rpc(c, "initialize", INIT, key=None).status_code == 401
+    _, analyst = store.create("only.users", "analyst")
+    assert rpc(c, "initialize", INIT, key=analyst).status_code == 200

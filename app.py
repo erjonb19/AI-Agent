@@ -731,6 +731,13 @@ class _SecurityHeaders:
     def __init__(self, app):
         self.app = app
         self.csp = self.build_csp().encode()
+        # Item 21: with REPLICA_NAME set (a plain token), every response names
+        # the replica that served it, so a test behind the load balancer can see
+        # both replicas answer. Unset (the deploy), nothing is added.
+        import re
+        name = os.environ.get("REPLICA_NAME", "")
+        self.served_by = (name.encode() if re.fullmatch(r"[A-Za-z0-9._-]{1,32}", name)
+                          else None)
 
     @staticmethod
     def build_csp() -> str:
@@ -758,6 +765,8 @@ class _SecurityHeaders:
                 headers += [(k, v) for k, v in self.COMMON if k not in present]
                 if path in self.CSP_PATHS:
                     headers.append((b"content-security-policy", self.csp))
+                if self.served_by is not None:
+                    headers.append((b"x-served-by", self.served_by))
                 message = {**message, "headers": headers}
             await send(message)
         await self.app(scope, receive, send_with_headers)

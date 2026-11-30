@@ -109,7 +109,21 @@ def main() -> int:
     ap.add_argument("--users", type=int, nargs="+", default=[1, 5, 20])
     ap.add_argument("--requests", type=int, default=60, help="requests per level")
     ap.add_argument("--json", help="write the results here")
+    ap.add_argument(
+        "--replicas",
+        type=int,
+        choices=[1, 2],
+        default=1,
+        help="2: two replicas behind scripts/lb.py (backlog item 21)",
+    )
+    ap.add_argument(
+        "--state-db-url",
+        default="",
+        help="a scratch Postgres for the state store (needed with --replicas 2)",
+    )
     args = ap.parse_args()
+    if args.replicas == 2 and not args.state_db_url.startswith("postgresql://"):
+        ap.error("--replicas 2 needs --state-db-url postgresql://... (a scratch database)")
 
     port = _free_port()
     import shutil
@@ -136,19 +150,76 @@ def main() -> int:
     # nothing leaves the machine: no hosted trace export, no shared state store
     for name in ("STATE_DB_URL", "TRACE_OTLP_ENDPOINT", "TRACE_OTLP_HEADERS"):
         env.pop(name, None)
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app:app", "--port", str(port), "--log-level", "warning"],
-        cwd=ROOT,
-        env=env,
-    )
-    base = f"http://127.0.0.1:{port}"
-    try:
+
+    def _up(url: str) -> None:
         for _ in range(120):
             try:
-                urllib.request.urlopen(base + "/health", timeout=2)
-                break
+                urllib.request.urlopen(url + "/health", timeout=2)
+                return
             except Exception:
                 time.sleep(0.5)
+
+    procs = []
+    if args.replicas == 1:
+        # --state-db-url with one replica: the same Postgres the two-replica run
+        # uses, to separate the cost of the shared store from the balancer's
+        one_env = dict(env, STATE_DB_URL=args.state_db_url) if args.state_db_url else env
+        procs.append(
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "app:app",
+                    "--port",
+                    str(port),
+                    "--log-level",
+                    "warning",
+                ],
+                cwd=ROOT,
+                env=one_env,
+            )
+        )
+        base = f"http://127.0.0.1:{port}"
+    else:
+        # item 21: two replicas on one Postgres and one trace file, then the balancer
+        upstreams = []
+        for name in ("a", "b"):
+            rport = _free_port()
+            renv = dict(
+                env,
+                STATE_DB_URL=args.state_db_url,
+                REPLICA_NAME=name,
+                AUDIT_LOG_DIR=os.path.join(tmp, f"audit-{name}"),
+            )
+            procs.append(
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "uvicorn",
+                        "app:app",
+                        "--port",
+                        str(rport),
+                        "--log-level",
+                        "warning",
+                    ],
+                    cwd=ROOT,
+                    env=renv,
+                )
+            )
+            upstreams.append(f"http://127.0.0.1:{rport}")
+            _up(upstreams[-1])  # one after the other: the first creates the tables
+        procs.append(
+            subprocess.Popen(
+                [sys.executable, "scripts/lb.py", "--port", str(port)],
+                cwd=ROOT,
+                env=dict(os.environ, LB_UPSTREAMS=",".join(upstreams)),
+            )
+        )
+        base = f"http://127.0.0.1:{port}"
+    try:
+        _up(base)
         code, _ = _post(base + "/v1/query", {"question": QUESTION})  # warm-up
         if code != 200:
             print(f"warm-up failed ({code}): is the question still recorded?", file=sys.stderr)
@@ -166,7 +237,14 @@ def main() -> int:
         out = {
             "machine": f"{platform.platform()} / {os.cpu_count()} CPUs / Python "
             f"{platform.python_version()}",
-            "mode": "QUERY_MODE=graph, PLANNER_PROVIDER=replay, LLM_CACHE=0",
+            "mode": "QUERY_MODE=graph, PLANNER_PROVIDER=replay, LLM_CACHE=0"
+            + (
+                ", 2 replicas behind scripts/lb.py, shared Postgres"
+                if args.replicas == 2
+                else ", state in Postgres"
+                if args.state_db_url
+                else ""
+            ),
             "question": QUESTION,
             "results": results,
         }
@@ -175,11 +253,12 @@ def main() -> int:
                 json.dump(out, f, indent=2)
         return 0
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except Exception:
-            proc.kill()
+        for proc in procs:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                proc.kill()
         shutil.rmtree(tmp, ignore_errors=True)
 
 

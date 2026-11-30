@@ -383,7 +383,7 @@ Thank you.
 
 ---
 
-## [ ] 14. Create the free Postgres (Neon) and give its URL to Render (backlog items 19, 39, 22)
+## [x] 14. Create the free Postgres (Neon) and give its URL to Render (backlog items 19, 39, 22)
 
 **Why:** Render's free disk is wiped on every restart and redeploy, and today that takes the
 approval queue, the graph checkpoints and the day's model-spend count with it. With
@@ -445,6 +445,8 @@ $p.approval_id
 
    It should print `pending` -- the approval outlived the redeploy. You can reject it in the
    UI's **Review** view afterwards.
+
+**Done 2026-11-30 (owner):** Neon Free, AWS US West 2, compute fixed at 0.25 CU; `/v1/health` shows `state_store: postgres`, and approval `fd9bad6d` was still `pending` after a manual redeploy.
 
 Then tell the agent "step 14 done". If you ever need to rotate the password: Neon ->
 **Roles** -> reset password, then repeat steps 3 and 4.

@@ -610,3 +610,5 @@ rebuild and deploy**. It must differ from `API_KEY` (an equal one is ignored). R
 same way whenever it may have leaked.
 
 Then tell the agent "step 17 done, A" or "step 17 done, B".
+
+**Owner's choice (2026-12-04): A, per-user keys only.** No Render change. Ticked when the owner reports the check above printed `200`.

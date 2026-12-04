@@ -38,7 +38,7 @@ def test_a_failed_push_is_not_swallowed():
 # starts no push runs, and dispatched runs did not satisfy branch protection
 # (#195). So every workflow behind a required check must also run on a PR to
 # main; then the PR's own runs report all of them.
-WORKFLOWS = os.path.join(os.path.dirname(PATH))
+WORKFLOWS = os.path.dirname(PATH)
 REQUIRED_CHECK_WORKFLOWS = {
     "tests.yml": {"pytest", "secret-scan", "pip-audit"},
     "e2e.yml": {"ui-e2e"},

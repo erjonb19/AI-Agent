@@ -15,10 +15,16 @@
 # browser (`playwright install chromium`) runs as the runner user, into the
 # cache `~/.cache/ms-playwright` the workflow restores.
 #
+# `sudo <abs path to python>` works on GitHub-hosted runners because the tool
+# cache's Python is linked with an rpath into /opt/hostedtoolcache; sudo drops
+# the LD_LIBRARY_PATH setup-python exports (actions/setup-python#871). On a
+# self-hosted runner without that, both attempts fail fast with
+# "libpython3.11.so.1.0: cannot open shared object file".
+#
 # Limits, per attempt: system packages INSTALL_CHROMIUM_DEPS_MIN (default 4),
 # browser INSTALL_CHROMIUM_BROWSER_MIN (default 1), plus at most 1 minute to
 # repair dpkg before a retry; two attempts fit in the step's 12-minute limit.
-# A part that succeeded is not run again. Exit 0 on success, 1 otherwise.
+# Two attempts in all; a part that succeeded is not run again. Exit 0 on success, 1 otherwise.
 set -u
 
 deps_min="${INSTALL_CHROMIUM_DEPS_MIN:-4}"

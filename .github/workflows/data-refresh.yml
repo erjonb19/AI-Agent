@@ -21,7 +21,6 @@ on:
 permissions:
   contents: write            # to push the refresh branch
   pull-requests: write       # to open the PR against main
-  actions: write             # to dispatch the required checks on that branch
 
 jobs:
   refresh-hospital:
@@ -132,9 +131,8 @@ jobs:
           gh pr create --base main --head "$branch" \
             --title "data refresh: hospital Gold from CMS (${day})" \
             --body "Monthly refresh by data-refresh.yml (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}). The hospital eval gate already passed on this data. Merge once the checks are green."
-          # A PR opened with the workflow token starts no workflows by itself,
-          # so dispatch the required checks on the branch; their results land
-          # on the PR's commit.
-          for wf in tests.yml e2e.yml mcp-e2e.yml container.yml codeql.yml eval-on-push.yml; do
-            gh workflow run "$wf" --ref "$branch"
-          done
+          # A PR opened with the workflow token starts no push runs. Every
+          # required check also runs on pull_request (backlog item 73), so the
+          # PR's own runs report all of them once a maintainer approves them
+          # (GitHub holds a bot's PR runs for approval). Dispatching them on
+          # the branch did not satisfy branch protection (#195), so it is gone.

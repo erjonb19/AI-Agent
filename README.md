@@ -730,6 +730,8 @@ Built, working and checked, one backlog item at a time (`docs/BACKLOG.md`,
   record, phone and SSN numbers, emails and zip codes in an audit line's reason and named free-text
   fields (a critic's issues, a reviewer's comment, an error, a prompt) are replaced by a label before
   it is written; SQL is left as SQL, and names are not found, so hosted traces still get only the question's hash.
+- [x] **No shared fallback key on MCP** (audit item 42): `/mcp` never accepts `API_KEY`; the deploy
+  runs on per-user analyst keys only (owner step 17, option A, checked 2026-12-04).
 - [x] **Overlapping groups decided** (backlog item 29): a breakdown that counts one person in
   several groups is accepted residual risk (owner's option c), documented under "PHI protection"
   and pinned by a test; the guard rule is unchanged.

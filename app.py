@@ -1217,7 +1217,16 @@ def post_feedback(request: Request, req: FeedbackRequest) -> dict:
             raise HTTPException(status_code=422, detail=(
                 "The reason looks like it contains personal information (" + ", ".join(kinds)
                 + "). Please describe what was wrong without it."))
-    _feedback_store().rate(req.trace_id, req.rating, req.reason)
+    ident = getattr(request.state, "identity", None)
+    rater = ident.user if ident is not None and ident.source == "key" else "owner"
+    try:
+        # a per-user key rates as its user; only an admin may replace another
+        # user's rating (SECURITY_STANDARDS 6.3)
+        _feedback_store().rate(req.trace_id, req.rating, req.reason, rated_by=rater,
+                               may_replace_others=ident is not None and ident.allows("admin"))
+    except PermissionError:
+        _audit_refused(request, "feedback", "another user's rating", role=getattr(ident, "role", ""))
+        raise HTTPException(status_code=403, detail="this answer was rated by someone else")
     return {"ok": True, "trace_id": req.trace_id, "rating": req.rating}
 
 

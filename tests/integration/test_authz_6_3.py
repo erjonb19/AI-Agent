@@ -143,6 +143,60 @@ def test_the_rater_can_change_their_own_rating_and_an_admin_can_replace_any(rate
     )
 
 
+@pytest.fixture
+def asked(env, tmp_path, monkeypatch):
+    """Ann has asked a question (a trace) that nobody has rated yet."""
+    import feedback
+
+    monkeypatch.setattr(feedback, "FEEDBACK_DB", str(tmp_path / "feedback_asker.sqlite"))
+    m, c, keys, _ = env
+    m._STATE.pop("feedback", None)
+    ann = _key(keys, "ann", "analyst")
+    return m, c, keys, ann, _trace(c, ann)
+
+
+def test_another_user_cannot_be_first_to_rate_someone_elses_answer(asked):
+    """Review of #199: the rating belonged to whoever rated FIRST, so Bob could
+    rate Ann's answer before her and lock her out of it. Now only the person who
+    asked (or an admin) may rate an answer."""
+    m, c, keys, ann, tid = asked
+    bob = _key(keys, "bob", "analyst")
+    r = c.post("/feedback", headers=bob, json={"trace_id": tid, "rating": "down"})
+    assert r.status_code == 403, r.text
+    r = c.post("/feedback", headers=ann, json={"trace_id": tid, "rating": "up"})
+    assert r.status_code == 200, r.text  # Ann can still rate her own answer
+    fb = c.get("/metrics", headers=OWNER).json()["feedback"]
+    assert fb["up"] == 1 and fb["down"] == 0
+
+
+def test_an_admin_may_rate_anyones_answer(asked):
+    m, c, keys, ann, tid = asked
+    admin = _key(keys, "ada", "admin")
+    r = c.post("/feedback", headers=admin, json={"trace_id": tid, "rating": "down"})
+    assert r.status_code == 200, r.text
+
+
+def test_a_trace_with_no_asker_keeps_the_old_rule(asked):
+    """A trace recorded before the asker was (or by a path that records none):
+    anyone who may rate can rate it first, as before."""
+    import tracing
+
+    m, c, keys, ann, _ = asked
+    tid = tracing.get_tracer().start_trace("run", mode="raw-sql")
+    bob = _key(keys, "bob", "analyst")
+    r = c.post("/feedback", headers=bob, json={"trace_id": tid, "rating": "down"})
+    assert r.status_code == 200, r.text
+
+
+def test_the_asker_is_not_in_the_trace_anyone_reads(asked):
+    """The asker is kept beside the trace, never in its attrs or spans (what
+    /traces returns and what the OTLP export sends)."""
+    m, c, keys, _, _ = asked
+    tid = _trace(c, _key(keys, "quinby_asker", "analyst"))
+    body = c.get(f"/traces/{tid}", headers=OWNER).text
+    assert "quinby_asker" not in body, body[:300]
+
+
 def test_ratings_stored_before_the_rater_column_get_it_added(tmp_path):
     """The deploy's table predates `rated_by`: opening the store adds it."""
     import state_db

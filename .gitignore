@@ -17,6 +17,11 @@ srv_out.log
 MORNING_REPORT.md
 .coverage
 
+# Claude Code's per-machine settings (SECURITY_STANDARDS 17.4): personal
+# permission overrides, never shared. A global ignore does not travel with the
+# repo, so it is ignored here too. .claude/settings.json stays tracked.
+.claude/settings.local.json
+
 # Secrets and key material never belong in git (audit item 69)
 .env.*
 !.env.example

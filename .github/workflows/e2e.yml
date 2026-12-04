@@ -37,7 +37,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements-e2e.lock
-          python -m playwright install --with-deps chromium
+
+      # Its own step, bounded and retried (backlog item 74): a slow apt mirror
+      # used to run this into the job limit before any test started.
+      - name: Install Chromium (bounded, one retry)
+        timeout-minutes: 11
+        run: scripts/install_chromium.sh
 
       - name: API + UI scenarios (replayed LLM)
         env:
@@ -91,7 +96,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements-e2e.lock
-          python -m playwright install --with-deps chromium
+
+      # Its own step, bounded and retried (backlog item 74): a slow apt mirror
+      # used to run this into the job limit before any test started.
+      - name: Install Chromium (bounded, one retry)
+        timeout-minutes: 11
+        run: scripts/install_chromium.sh
 
       - name: API + UI scenarios through two replicas (replayed LLM)
         env:

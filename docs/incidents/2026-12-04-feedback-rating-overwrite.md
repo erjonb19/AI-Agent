@@ -1,0 +1,56 @@
+# 2026-12-04: any analyst could overwrite another user's answer rating
+
+Short, blameless note (SECURITY_STANDARDS section 20). Facts only.
+
+## What the gap was
+
+- `POST /feedback` (role `analyst`, `ROUTE_ROLES` in `app.py`) stores a thumbs up or down per
+  answer, keyed on `trace_id`, in the `answer_feedback` table (`feedback.py`).
+- The store was an upsert on `trace_id` with no owner column. Whoever posted last for a trace id
+  replaced the earlier rating and reason. Nothing recorded who rated.
+- So any key with role analyst or higher could silently replace another user's rating, if they
+  knew or guessed the trace id. That is a broken object-level authorization (SECURITY_STANDARDS
+  6.3: "every object").
+- Impact: the integrity of ratings, which feed the thumbs-down share in `/metrics` and
+  `scripts/feedback_to_cases.py` (candidate eval cases). No data was exposed: the route returns
+  no other user's rating, and the guard and PHI rules were not involved.
+
+## Timeline (UTC)
+
+- 2026-11-19 05:47: `/feedback` merged (#168, item 24). With one shared `API_KEY`, there was only
+  one rater, so the gap could not be used.
+- 2026-11-25 04:32: per-user keys and roles merged (#179, item 22). From here, two different
+  users could rate the same answer.
+- 2026-11-30: the owner created per-user keys on the deploy (owner step 15).
+- 2026-12-04: the owner asked to confirm the SECURITY_STANDARDS 6.3 tests. The cross-user tests
+  written for that found the gap. Fixed in #199, merged 05:45.
+
+Whether any rating was actually overwritten on the deploy cannot be told: the old table did not
+record who rated.
+
+## How the 6.3 tests found it
+
+- `tests/integration/test_authz_6_3.py` (added in #199) checks each per-user object with a second
+  user who should be denied. `test_user_keys.py` already covered role checks; nothing tested one
+  user against another user's object.
+- On the code before the fix (`c8644d2^`) the file gives `2 failed, 22 passed`:
+  - `test_another_user_cannot_overwrite_a_rating`: the second analyst's rating was accepted.
+  - `test_ratings_stored_before_the_rater_column_get_it_added`: there was no `rated_by` column.
+- With the fix: `24 passed`.
+
+## The fix (#199)
+
+- `feedback.py`: a `rated_by` column; `_add_rated_by()` adds it to a table made before it (the
+  deploy's Neon table). `rate()` only updates a row whose `rated_by` is NULL, is the same user,
+  or when `may_replace_others` is true; otherwise it raises `PermissionError`.
+- `app.py` `/feedback`: the rater is the per-user key's user (else `owner` for the shared key);
+  only an admin may replace someone else's rating; a refusal is a 403 and an audit
+  `_audit_refused` event.
+
+## What is left
+
+- Ratings stored before the fix have `rated_by` NULL, so the first new rating on one of them,
+  by anyone with role analyst or higher, replaces it once and claims it. This is by design in
+  the `WHERE ... rated_by IS NULL` clause, as there is no rater to protect.
+- Change for next time: every new per-user object gets a second-user denial test in
+  `tests/integration/test_authz_6_3.py` in the same PR (SECURITY_STANDARDS 6.3).

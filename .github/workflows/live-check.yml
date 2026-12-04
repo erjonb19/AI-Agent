@@ -25,7 +25,7 @@ concurrency:
 jobs:
   live-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20       # 3 x (90s + 90s) + pauses + apt; a cancelled job files no issue
+    timeout-minutes: 30       # 3 x (90s + 90s) + pauses, plus up to 12 min of browser install (item 74); a cancelled job files no issue
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +45,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements-e2e.lock
-          python -m playwright install --with-deps chromium
+
+      # Its own step, bounded and retried (backlog item 74): a slow apt mirror
+      # used to run this into the job limit before any test started.
+      - name: Install Chromium (bounded, one retry)
+        timeout-minutes: 12
+        run: scripts/install_chromium.sh
 
       - name: Check the deploy
         env:

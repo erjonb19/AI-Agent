@@ -732,6 +732,9 @@ Built, working and checked, one backlog item at a time (`docs/BACKLOG.md`,
   it is written; SQL is left as SQL, and names are not found, so hosted traces still get only the question's hash.
 - [x] **No shared fallback key on MCP** (audit item 42): `/mcp` never accepts `API_KEY`; the deploy
   runs on per-user analyst keys only (owner step 17, option A, checked 2026-12-04).
+- [x] **Bounded browser install in CI** (backlog item 74): the UI E2E jobs install Chromium in
+  their own step, each part time-limited, two attempts in all, so a slow package mirror no longer cancels
+  the job before any test runs.
 - [x] **Overlapping groups decided** (backlog item 29): a breakdown that counts one person in
   several groups is accepted residual risk (owner's option c), documented under "PHI protection"
   and pinned by a test; the guard rule is unchanged.

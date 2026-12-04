@@ -253,6 +253,16 @@ One limit, stated plainly: cell suppression can in principle be undone by
 subtraction, for example a total minus every visible group. It is recorded in
 `docs/PLAN_v2.md` §0.4, with the options for closing it.
 
+A second, related limit, accepted by the owner (backlog item 29, 2026-12-04):
+a breakdown by something a person can have more than one of (visit type,
+condition) counts one person in several groups. Each group still covers 11 or
+more people, but someone who already knows, say, that every woman in the data
+had an outpatient visit can subtract two groups and learn a smaller one. The
+same two numbers can be asked one question at a time, so a rule inside one
+query would not close it; it is treated like the subtraction limit above.
+`tests/security/test_phi_guard.py` pins these shapes as allowed, so changing
+that is a deliberate decision.
+
 Over MCP, the client's own model reads the result rows. Text in the data that
 reads like an instruction reaches that model; the guard still rules on every
 query it sends. Treat result rows as untrusted data on the client side.
@@ -720,6 +730,9 @@ Built, working and checked, one backlog item at a time (`docs/BACKLOG.md`,
   record, phone and SSN numbers, emails and zip codes in an audit line's reason and named free-text
   fields (a critic's issues, a reviewer's comment, an error, a prompt) are replaced by a label before
   it is written; SQL is left as SQL, and names are not found, so hosted traces still get only the question's hash.
+- [x] **Overlapping groups decided** (backlog item 29): a breakdown that counts one person in
+  several groups is accepted residual risk (owner's option c), documented under "PHI protection"
+  and pinned by a test; the guard rule is unchanged.
 - [x] **Two replicas** (backlog item 21): two API processes behind `scripts/lb.py` share one Postgres
   and one trace file; the UI E2E passes through either on every push (`ui-e2e-replicas`), and
   `docker-compose.replicas.yml` runs it locally. Measured: about 1.6x one replica's throughput on

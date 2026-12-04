@@ -41,7 +41,7 @@ jobs:
       # Its own step, bounded and retried (backlog item 74): a slow apt mirror
       # used to run this into the job limit before any test started.
       - name: Install Chromium (bounded, one retry)
-        timeout-minutes: 11
+        timeout-minutes: 12
         run: scripts/install_chromium.sh
 
       - name: API + UI scenarios (replayed LLM)
@@ -100,7 +100,7 @@ jobs:
       # Its own step, bounded and retried (backlog item 74): a slow apt mirror
       # used to run this into the job limit before any test started.
       - name: Install Chromium (bounded, one retry)
-        timeout-minutes: 11
+        timeout-minutes: 12
         run: scripts/install_chromium.sh
 
       - name: API + UI scenarios through two replicas (replayed LLM)

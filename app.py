@@ -348,16 +348,8 @@ def _startup_failure(what: str, e: BaseException) -> str:
 _APPROVAL_LOCK = threading.Lock()
 
 
-def _env_number(name: str, default: float, minimum: float) -> float:
-    try:
-        v = float(os.environ.get(name, default))
-    except ValueError:
-        return default
-    return v if v >= minimum else default
-
-
-MAX_CONCURRENT_RUNS = int(_env_number("MAX_CONCURRENT_RUNS", 4, 1))
-RUN_QUEUE_WAIT_SEC = _env_number("RUN_QUEUE_WAIT_SEC", 15, 0)
+MAX_CONCURRENT_RUNS = int(_SETTINGS.max_concurrent_runs)
+RUN_QUEUE_WAIT_SEC = _SETTINGS.run_queue_wait_sec
 RUN_RETRY_AFTER_SEC = 5
 _RUN_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_RUNS)
 

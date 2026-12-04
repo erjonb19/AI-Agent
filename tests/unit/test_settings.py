@@ -5,6 +5,8 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from settings import Settings, env_name  # noqa: E402
@@ -71,9 +73,26 @@ def test_settings_are_read_fresh_each_time(monkeypatch):
 def test_app_py_reads_the_environment_only_through_settings():
     src = open(os.path.join(ROOT, "app.py"), encoding="utf-8").read()
     reads = re.findall(r"os\.(?:environ\.get|getenv|environ\[)\(?([^,)\]]*)", src)
-    # the one read left is _env_number(name, ...), the generic numeric reader for
-    # the MAX_* limits; it moves with the next slice
-    assert reads == ["name"], reads
+    assert reads == [], reads  # step 1b moved the last one (the run-slot limits)
+
+
+@pytest.mark.parametrize(
+    "raw, runs, wait",
+    [
+        (None, 4.0, 15.0),  # unset: the defaults
+        ("2", 2.0, 2.0),
+        ("2.7", 2.7, 2.7),  # app.py takes int() of the run count, as before
+        ("", 4.0, 15.0),  # not a number
+        ("x", 4.0, 15.0),
+        ("0", 4.0, 0.0),  # below the minimum (1 run, 0 s)
+        ("-1", 4.0, 15.0),
+        ("nan", 4.0, 15.0),
+    ],
+)
+def test_run_slot_limits_parse_as_before(raw, runs, wait):
+    env = {} if raw is None else {"MAX_CONCURRENT_RUNS": raw, "RUN_QUEUE_WAIT_SEC": raw}
+    s = Settings.from_env(env)
+    assert (s.max_concurrent_runs, s.run_queue_wait_sec) == (runs, wait)
 
 
 def test_allow_open_access_is_not_stripped_so_a_padded_value_stays_closed():

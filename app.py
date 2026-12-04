@@ -1178,13 +1178,12 @@ def datasets(request: Request, dataset: Optional[str] = None) -> dict:
 @limiter.limit(RATE_LIMIT_READ)
 def raw_sql(request: Request, req: SqlRequest) -> dict:
     tracer = tracing.get_tracer()
-    with tracer.trace("run", mode="raw-sql", dataset=_dataset(req.dataset),
-                      sql=req.sql[:500]) as tid:
+    with tracing.asking(_acting_as(request, None) or "owner"), \
+            tracer.trace("run", mode="raw-sql", dataset=_dataset(req.dataset), sql=req.sql[:500]) as tid:
         out = run_governed_sql(req.sql, req.backend, _dataset(req.dataset))
         tracer.event("answer", outcome="answered" if out.get("allowed") else "refused",
                      decided_by=out.get("decided_by"))
         tracer.end_trace(tid, decided_by=out.get("decided_by"), row_count=out.get("row_count"))
-    tracer.set_asker(tid, _acting_as(request, None) or "owner")
     out["trace_id"] = tid
     return out
 
@@ -1194,9 +1193,9 @@ def raw_sql(request: Request, req: SqlRequest) -> dict:
 def query(request: Request, req: QueryRequest) -> dict:
     _screen_question(req.question, "/query")      # before any model call (audit item 41)
     with _run_slot(), _model_budget(_STATE.get("planner"), request) as settle:
-        out = _query(req)
+        with tracing.asking(_acting_as(request, None) or "owner"):
+            out = _query(req)
         settle(_reported_cost(out))
-        tracing.get_tracer().set_asker(out.get("trace_id"), _acting_as(request, None) or "owner")
         return out
 
 
@@ -1228,7 +1227,10 @@ def post_feedback(request: Request, req: FeedbackRequest) -> dict:
     ident = getattr(request.state, "identity", None)
     rater = ident.user if ident is not None and ident.source == "key" else "owner"
     is_admin = ident is not None and ident.allows("admin")
-    asker = tracing.get_tracer().asker(req.trace_id)   # None: recorded before askers were
+    try:
+        asker = tracing.get_tracer().asker(req.trace_id)   # None: no asker recorded
+    except Exception:
+        raise HTTPException(status_code=503, detail="ratings are unavailable right now")
     if asker is not None and asker != rater and not is_admin:
         _audit_refused(request, "feedback", "another user's answer", role=getattr(ident, "role", ""))
         raise HTTPException(status_code=403, detail="only the person who asked may rate this answer")
@@ -1599,9 +1601,8 @@ def propose(request: Request, req: ProposeRequest) -> dict:
                             detail=f"approvals unavailable: {_STATE.get('approval_error')}")
     with _run_slot(), _model_budget(getattr(agent, "planner", None) or _STATE.get("planner"), request), \
             _APPROVAL_LOCK:
-        out = agent.start(req.question, proposed_by=_acting_as(request, req.proposed_by))   # its cost is not reported: it keeps the worst case
-    tracing.get_tracer().set_asker(out.get("trace_id"), _acting_as(request, None) or "owner")
-    return out
+        with tracing.asking(_acting_as(request, None) or "owner"):
+            return agent.start(req.question, proposed_by=_acting_as(request, req.proposed_by))   # its cost is not reported: it keeps the worst case
 
 
 @app.get("/approvals", response_model=ApprovalQueueResponse, dependencies=[Depends(require_api_key)])

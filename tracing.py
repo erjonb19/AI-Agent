@@ -83,6 +83,21 @@ _current_span: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "tracing_current_span", default=None)
 
 
+# Who asked, for traces started in this context (`asking()`, set by app.py from the key).
+_current_asker: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "tracing_current_asker", default=None)
+
+
+@contextlib.contextmanager
+def asking(user: str) -> Iterator[None]:
+    """Traces started inside this block are created with `user` as who asked."""
+    token = _current_asker.set(user)
+    try:
+        yield
+    finally:
+        _current_asker.reset(token)
+
+
 _clock_lock = threading.Lock()
 _last_start = 0.0
 
@@ -188,8 +203,9 @@ class Tracer:
                 con.executescript(_SCHEMA)
                 try:  # who asked (review of #199); kept out of attrs, so never read or exported
                     con.execute("ALTER TABLE traces ADD COLUMN asked_by TEXT")
-                except sqlite3.OperationalError:
-                    pass  # the column is already there
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e):
+                        raise  # e.g. locked: no connection, try again next time
                 self._ready = True
             return con
         except Exception:
@@ -244,23 +260,26 @@ class Tracer:
 
     # ---------------- writing ----------------
 
-    def set_asker(self, trace_id: Optional[str], user: str) -> None:
-        """Record who asked: only /feedback reads it (asker()); not in attrs or the export."""
-        if trace_id:
-            self._write("UPDATE traces SET asked_by = ? WHERE trace_id = ?", (user, trace_id))
-
     def asker(self, trace_id: str) -> Optional[str]:
-        rows = self._read("SELECT asked_by FROM traces WHERE trace_id = ?", (trace_id,))
-        return rows[0][0] if rows else None
+        """Who asked (None: nobody recorded). Raises if the store cannot be read,
+        so /feedback can refuse rather than fall back to the old rule."""
+        con = self._connect()
+        if con is None:
+            raise RuntimeError("trace store unavailable")
+        try:
+            row = con.execute("SELECT asked_by FROM traces WHERE trace_id = ?", (trace_id,)).fetchone()
+        finally:
+            con.close()
+        return row[0] if row else None
 
     def start_trace(self, name: str = "run", trace_id: Optional[str] = None,
                     **attrs: Any) -> str:
         """Open a trace and make it current. Returns its id (also the thread id)."""
         trace_id = trace_id or new_id()
         self._write(
-            "INSERT OR IGNORE INTO traces (trace_id, name, start_ts, status, attrs)"
-            " VALUES (?, ?, ?, 'running', ?)",
-            (trace_id, name, time.time(), _dumps(attrs)))
+            "INSERT OR IGNORE INTO traces (trace_id, name, start_ts, status, attrs, asked_by)"
+            " VALUES (?, ?, ?, 'running', ?, ?)",
+            (trace_id, name, time.time(), _dumps(attrs), _current_asker.get()))
         _current_trace.set(trace_id)
         _current_span.set(None)
         return trace_id

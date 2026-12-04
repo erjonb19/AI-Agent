@@ -182,10 +182,40 @@ def test_a_trace_with_no_asker_keeps_the_old_rule(asked):
     import tracing
 
     m, c, keys, ann, _ = asked
-    tid = tracing.get_tracer().start_trace("run", mode="raw-sql")
+    with tracing.get_tracer().trace("run", mode="raw-sql") as tid:  # no asking(): no asker
+        pass
     bob = _key(keys, "bob", "analyst")
     r = c.post("/feedback", headers=bob, json={"trace_id": tid, "rating": "down"})
     assert r.status_code == 200, r.text
+
+
+def test_the_asker_is_recorded_when_the_trace_is_created(tmp_path):
+    """Review of #206: written when the trace row is created, so there is no
+    window before it is set and no separate write that can fail on its own."""
+    import tracing
+
+    t = tracing.Tracer(str(tmp_path / "traces.sqlite"), exporter=False)
+    with tracing.asking("ann"), t.preserved():
+        tid = t.start_trace("run")
+        assert t.asker(tid) == "ann"  # before the run ends
+    with t.preserved():
+        assert t.asker(t.start_trace("run")) is None  # outside asking(): nobody
+
+
+def test_feedback_refuses_when_the_asker_cannot_be_read(asked, monkeypatch):
+    """Fail closed: an unreadable trace store is a 503, never the old rule."""
+    import tracing
+
+    m, c, keys, ann, tid = asked
+    tracer = tracing.get_tracer()
+
+    def broken(trace_id):
+        raise RuntimeError("trace store unavailable")
+
+    monkeypatch.setattr(tracer, "asker", broken)
+    bob = _key(keys, "bob", "analyst")
+    r = c.post("/feedback", headers=bob, json={"trace_id": tid, "rating": "down"})
+    assert r.status_code == 503, r.text
 
 
 def test_the_asker_is_not_in_the_trace_anyone_reads(asked):

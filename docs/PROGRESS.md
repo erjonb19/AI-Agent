@@ -70,6 +70,7 @@ One line per finished item from `docs/BACKLOG.md`, newest last:
 | 2026-11-30 | 22. Users, roles and per-user keys | Each person gets their own key with a role (viewer, analyst, reviewer, admin), stored hashed in Neon and revocable at once; the API and `/mcp` refuse what a role may not do, decisions are recorded under the key's user, and each key has its own daily model cap | Make a key with `python user_keys.py create <name> reviewer` (owner step 15); it gets 200 on `/v1/approvals`, a viewer key gets 403; `pytest tests/integration/test_user_keys.py tests/integration/test_mcp_mounted.py` | #179, #188, #189 |
 | 2026-11-30 | 56. One shared plaintext API key | Closed by item 22: per-user hashed keys with roles and revocation replace sharing one key | as item 22 | #179, #188, #189 |
 | 2026-12-04 | 29. Overlapping groups | The owner chose option (c): a breakdown that counts one person in several groups is accepted residual risk, documented beside cross-query differencing; the guard is unchanged and a test pins the shapes as allowed | README "PHI protection"; `pytest tests/security/test_phi_guard.py -k item_29` | see PR |
+| 2026-12-04 | 42. HTTP MCP key | `/mcp` no longer falls back to `API_KEY`; the deploy runs on per-user keys only (owner step 17, option A), so there is no shared MCP key to leak or rotate | owner's analyst key returned 200 on `/mcp`; `pytest tests/unit/test_mcp_http_auth.py tests/integration/test_mcp_mounted.py` | #191 |
 
 ## Findings
 

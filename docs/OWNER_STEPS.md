@@ -577,9 +577,11 @@ Then tell the agent "step 16 done" with the row count and whether each check pas
 the connection strings). If you skip part B, say so: item 39 then stays open on the restore
 test alone.
 
+**Part A done 2026-12-03 (owner):** `python audit_store.py verify` printed `ok: true`, 33 rows, `first_bad_seq: null`; the `last_hash` is in the owner's notes (the anchor). **Part B (restore test) not done yet**, so this step stays unticked.
+
 ---
 
-## [ ] 17. Choose how MCP clients sign in on the deploy (backlog item 42)
+## [x] 17. Choose how MCP clients sign in on the deploy (backlog item 42)
 
 **Why:** `/mcp` no longer accepts the deploy's `API_KEY` (audit item 42: one leaked key must
 not open both the API and MCP). An MCP client now needs either a per-user key of role analyst
@@ -613,6 +615,8 @@ Then tell the agent "step 17 done, A" or "step 17 done, B".
 
 **Owner's choice (2026-12-04): A, per-user keys only.** No Render change. Ticked when the owner reports the check above printed `200`.
 
+**Done 2026-12-04 (owner):** A; the owner's analyst key got `200` on `/mcp`.
+
 ---
 
 ## Decisions log, 2026-12-04 (owner, in chat)
@@ -628,7 +632,8 @@ Every decision given on this date, and where it is recorded.
 - **Item 26:** approved, paired with the data intake platform's 22.1 -- backlog item 26.
 - **Item 25:** not yet; stays blocked -- backlog item 25.
 - **Item 12 and the "Later" ideas:** stay out of scope -- backlog item 12 and "Later".
-- **Step 17:** option A, per-user keys only; the owner runs the check -- step 17 above.
+- **Step 17:** option A, per-user keys only; done the same day (an analyst key got 200 on `/mcp`) -- step 17 above, backlog item 42.
+- **Step 16:** part A reported done (2026-12-03: verify ok, 33 rows); part B, the restore test, still to do -- step 16 above, backlog item 39.
 - **PRs:** merge #195 (data refresh) and #193 (actions bump) under rule 0; fix #194 (python
   bump) -- done in this session; outcomes in the PRs.
 - **Authorization tests:** confirm SECURITY_STANDARDS 6.3 for the per-user keys and add what is

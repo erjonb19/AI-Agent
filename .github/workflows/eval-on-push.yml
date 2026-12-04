@@ -17,10 +17,17 @@
 
 name: eval (quick gate)
 
-# Every push to any branch (backlog item 1). No pull_request trigger: a push to
-# a PR branch already runs this.
+# Every push to any branch (backlog item 1), and every PR to main (backlog item
+# 73): a PR opened with the workflow token, like the monthly data refresh's,
+# starts no push runs, so without this its required checks quick-eval and
+# fhir-quick-eval never report. Same-repo PR branches run twice (push and PR),
+# as tests.yml, e2e.yml and mcp-e2e.yml already do. No concurrency group: push
+# and PR runs test different commits, and one cancelling the other could leave
+# a required check red.
 on:
   push:
+  pull_request:
+    branches: [main]
   workflow_dispatch:        # allows manual runs from the Actions tab
 
 # read-only token for every job (audit item 48); a job that needs more asks for it

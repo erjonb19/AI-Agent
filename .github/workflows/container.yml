@@ -3,8 +3,12 @@
 # registry: publishing the image (GHCR) is the owner's call.
 name: container
 
+# pull_request too (backlog item 73): a PR opened with the workflow token (the
+# monthly data refresh) starts no push runs, and `image` is a required check.
 on:
   push:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

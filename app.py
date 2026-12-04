@@ -74,7 +74,13 @@ from src.runtime.audit_logger import AuditLogger
 from approval import (ApprovalStore, APPROVE, REJECT, ESCALATE,
                       APPROVE_WITH_EDITS, DECISIONS)
 
-GOLD_DB = os.environ.get("HOSPITAL_GOLD_DB", "medallion/hospital_gold.duckdb")
+# Every setting app.py reads, typed, in one place (backlog item 18, step 1a):
+# settings.Settings. Read once here, after the .env load above; the module-level
+# names below stay so every existing import and test keeps working.
+from settings import Settings  # noqa: E402
+
+_SETTINGS = Settings.from_env()
+GOLD_DB = _SETTINGS.hospital_gold_db
 POLICY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "medicare_policy.yaml")
 CAPABILITY = "analytics.query_aggregate"
 _REFRESH_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "medallion", "REFRESH.json")
@@ -82,14 +88,14 @@ _REFRESH_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "medall
 # Datasets the service can answer against. Each pairs a Gold database with the
 # schema doc the planner must use for it -- they MUST stay in sync (a schema doc
 # describing tables the database lacks makes every query fail silently).
-FHIR_GOLD_DB = os.environ.get("FHIR_GOLD_DB", "medallion/fhir_gold.duckdb")
+FHIR_GOLD_DB = _SETTINGS.fhir_gold_db
 DATASETS = {
     "hospital": {"db": GOLD_DB, "schema_doc": SCHEMA_DOC_HOSPITAL,
                  "label": "Hospital quality (CMS)"},
     "fhir": {"db": FHIR_GOLD_DB, "schema_doc": SCHEMA_DOC_FHIR,
              "label": "Clinical records (FHIR)"},
 }
-DEFAULT_DATASET = os.environ.get("PLANNER_SCHEMA", "hospital").lower()
+DEFAULT_DATASET = _SETTINGS.planner_schema
 
 
 def _dataset(name: Optional[str]) -> str:
@@ -119,7 +125,7 @@ _DATASET_SOURCES = {
 # Set API_KEY in the environment to require a key on the data endpoints.
 # If unset, the service runs in OPEN dev mode (flagged loudly in /health and at
 # startup). Never deploy publicly without API_KEY set.
-API_KEY = os.environ.get("API_KEY")
+API_KEY = _SETTINGS.secret("api_key")
 
 # FAIL CLOSED. Running without authentication must be an AFFIRMATIVE act, never
 # the consequence of a missing variable. A misconfiguration should stop the
@@ -128,7 +134,7 @@ API_KEY = os.environ.get("API_KEY")
 # The escape hatch exists because local development needs to be frictionless --
 # this is the pattern real systems use (DEBUG=true, ALLOW_INSECURE=1). The
 # property that matters is that disabling security requires someone to SAY SO.
-ALLOW_OPEN_ACCESS = os.environ.get("ALLOW_OPEN_ACCESS", "").lower() in {"1", "true", "yes"}
+ALLOW_OPEN_ACCESS = _SETTINGS.allow_open_access
 if not API_KEY and not ALLOW_OPEN_ACCESS:
     raise SystemExit(
         "\nREFUSING TO START: no API_KEY set.\n"
@@ -149,26 +155,26 @@ _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 # The limiter is keyed per API KEY (not per IP): the key is the identity that
 # actually maps to a quota, and IPs are shared behind NAT and proxies.
 # storage_uri defaults to in-memory; point it at Redis for multi-instance.
-RATE_LIMIT_QUERY = os.environ.get("RATE_LIMIT_QUERY", "20/minute")   # LLM-backed
+RATE_LIMIT_QUERY = _SETTINGS.rate_limit_query   # LLM-backed
 
 # /query's path (PLAN v2 D2). "graph" (default): the self-correcting planner graph
 # with the critic -- several model calls per question, every run checkpointed.
 # "single": one plan, one guard decision, as before.
-QUERY_MODE = os.environ.get("QUERY_MODE", "graph").strip().lower()
+QUERY_MODE = _SETTINGS.query_mode
 if QUERY_MODE not in {"graph", "single"}:
     raise SystemExit(f"QUERY_MODE must be graph or single, not {QUERY_MODE!r}")
-RATE_LIMIT_READ = os.environ.get("RATE_LIMIT_READ", "60/minute")     # cheap reads
+RATE_LIMIT_READ = _SETTINGS.rate_limit_read     # cheap reads
 # The keyless findings route (backlog item 9, D1a): per client address, never per key.
 # On Render every caller shares the proxy's address until FORWARDED_ALLOW_IPS is
 # set (item 38, OWNER_STEPS step 9), so until then this is in effect one limit for
 # all visitors; the answer is cached, so it can be generous.
-RATE_LIMIT_PUBLIC = os.environ.get("RATE_LIMIT_PUBLIC", "60/minute")
-AUDIT_LOG_DIR = os.environ.get("AUDIT_LOG_DIR", "logs")   # "" disables the audit log
+RATE_LIMIT_PUBLIC = _SETTINGS.rate_limit_public
+AUDIT_LOG_DIR = _SETTINGS.audit_log_dir   # "" disables the audit log
 
-RATE_LIMIT_STORAGE = os.environ.get("RATE_LIMIT_STORAGE", "memory://")
+RATE_LIMIT_STORAGE = _SETTINGS.rate_limit_storage
 # Item 57: the UI is handed the API key only when this is set AND the browser is on
 # this machine. Never set it on a deploy.
-UI_PREFILL_KEY = os.environ.get("UI_PREFILL_KEY", "").strip().lower() in {"1", "true", "yes"}
+UI_PREFILL_KEY = _SETTINGS.ui_prefill_key
 request_context.check_forwarded_allow_ips()   # a bad trust list logs an error and fails closed
 
 
@@ -471,7 +477,7 @@ async def lifespan(app: FastAPI):
             from agent_graph import GovernedAgentGraph
             _STATE["graph_agent"] = GovernedAgentGraph(
                 runtime=runtime, planner=_STATE["planner"],
-                checkpoint_db=os.environ.get("CHECKPOINT_DB"),   # read now, not at import
+                checkpoint_db=Settings.from_env().checkpoint_db,   # read now, not at import
                 schema_docs={k: v["schema_doc"] for k, v in DATASETS.items()})
         except BaseException as e:
             _STATE["graph_error"] = _startup_failure("planner graph", e)
@@ -522,7 +528,7 @@ API_VERSION = "v1"
 
 # Interactive docs and the OpenAPI schema are off unless API_DOCS=1 (backlog
 # item 53): in production they map every route for anyone, key or not.
-API_DOCS = os.environ.get("API_DOCS", "").strip().lower() in {"1", "true", "yes"}
+API_DOCS = _SETTINGS.api_docs
 
 app = FastAPI(
     title="Security-Constrained Agent Runtime",
@@ -538,7 +544,7 @@ app = FastAPI(
 
 def agent_disabled() -> bool:
     """AGENT_DISABLED=1: the kill switch (item 69). Read on every request."""
-    return os.environ.get("AGENT_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+    return Settings.from_env().agent_disabled
 
 
 class _AgentKillSwitch:
@@ -735,7 +741,7 @@ class _SecurityHeaders:
         # Item 21: with REPLICA_NAME set (a plain token), every response names
         # the replica that served it, so a test behind the load balancer can see
         # both replicas answer. Unset (the deploy), nothing is added.
-        name = os.environ.get("REPLICA_NAME", "")
+        name = Settings.from_env().replica_name
         self.served_by = (name.encode() if re.fullmatch(r"[A-Za-z0-9._-]{1,32}", name)
                           else None)
 
@@ -784,7 +790,7 @@ app.add_middleware(_SecurityHeaders)     # every response, /v1 or not, 413s incl
 # audit event written while the request is served, /mcp and refused requests too.
 app.add_middleware(
     request_context.RequestContext,
-    keys=lambda: {"api": API_KEY or "", "mcp": os.environ.get("MCP_API_KEY", "")},
+    keys=lambda: {"api": API_KEY or "", "mcp": Settings.from_env().secret("mcp_api_key") or ""},
 )
 
 

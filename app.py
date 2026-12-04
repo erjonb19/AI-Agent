@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Security, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Security, status
 from fastapi.security import APIKeyHeader
 from fastapi import Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -522,16 +522,10 @@ API_VERSION = "v1"
 # item 53): in production they map every route for anyone, key or not.
 API_DOCS = _SETTINGS.api_docs
 
-app = FastAPI(
-    title="Security-Constrained Agent Runtime",
-    description="Governed natural-language analytics over CMS Medicare data.",
-    version=APP_VERSION,
-    lifespan=lifespan,
-    docs_url="/docs" if API_DOCS else None,
-    redoc_url="/redoc" if API_DOCS else None,
-    openapi_url="/openapi.json" if API_DOCS else None,
-    dependencies=[Depends(require_key_unless_public)],
-)
+# Every route is declared on this router; create_app() (end of file) builds the
+# FastAPI app around it (backlog item 18, step 1c). The key check is on the router
+# itself, so each route carries it exactly as when it was declared on the app.
+router = APIRouter(dependencies=[Depends(require_key_unless_public)])
 
 
 def agent_disabled() -> bool:
@@ -770,20 +764,6 @@ class _SecurityHeaders:
         await self.app(scope, receive, send_with_headers)
 
 
-# wire the limiter: state, the 429 handler, and the middleware that enforces it
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-app.add_middleware(SlowAPIMiddleware)
-app.add_middleware(_AgentKillSwitch)     # inside the /v1 strip: sees /query, /propose, /mcp
-app.add_middleware(_APIVersionPrefix)    # strips /v1 before routing (later add = outer)
-app.add_middleware(_BodySizeLimit)       # before routing: no oversized body is parsed
-app.add_middleware(_SecurityHeaders)     # every response, /v1 or not, 413s included
-# Outermost (backlog item 38): request id, principal and client address for every
-# audit event written while the request is served, /mcp and refused requests too.
-app.add_middleware(
-    request_context.RequestContext,
-    keys=lambda: {"api": API_KEY or "", "mcp": Settings.from_env().secret("mcp_api_key") or ""},
-)
 
 
 class _MCPEndpoint:
@@ -812,9 +792,6 @@ class _MCPEndpoint:
 
 from starlette.routing import Route  # noqa: E402
 
-app.router.routes.append(Route("/mcp", endpoint=_MCPEndpoint(),
-                               methods=["GET", "POST", "DELETE"], include_in_schema=False))
-
 
 # ---------------------------------------------------------------------------
 # Minimal web UI: a self-contained page (web/index.html) that calls /query and
@@ -824,12 +801,12 @@ app.router.routes.append(Route("/mcp", endpoint=_MCPEndpoint(),
 _WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
 
-@app.get("/", include_in_schema=False)
+@router.get("/", include_in_schema=False)
 def _root():
     return RedirectResponse(url="/ui")
 
 
-@app.get("/ui", include_in_schema=False)
+@router.get("/ui", include_in_schema=False)
 def _ui():
     # no-store: the UI is a single file that changes often, and a stale cached copy
     # silently strips new behaviour (buttons that do nothing) while looking fine.
@@ -1028,7 +1005,7 @@ def run_governed_sql(sql: str, backend: Optional[str] = None,
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
-@app.get("/health")
+@router.get("/health")
 def health() -> dict:
     return {
         "status": "ok",
@@ -1061,7 +1038,7 @@ def health() -> dict:
     }
 
 
-@app.get("/ui-config", include_in_schema=False)
+@router.get("/ui-config", include_in_schema=False)
 def ui_config(request: Request) -> dict:
     """Bootstrap config for the web UI.
 
@@ -1085,14 +1062,14 @@ def ui_config(request: Request) -> dict:
     }
 
 
-@app.get("/auth-check", dependencies=[Depends(require_api_key)])
+@router.get("/auth-check", dependencies=[Depends(require_api_key)])
 def auth_check() -> dict:
     """Cheap authenticated ping so the UI can validate a key without running a
     query. 200 = the key works; 401 = it does not."""
     return {"ok": True, "auth_enabled": bool(API_KEY)}
 
 
-@app.get("/schema")
+@router.get("/schema")
 def schema(dataset: Optional[str] = None) -> dict:
     ds = _dataset(dataset)
     return {"capability": CAPABILITY, "dataset": ds, "schema": DATASETS[ds]["schema_doc"]}
@@ -1125,7 +1102,7 @@ def _table_counts(active: str, db: str) -> list[dict]:
     return tables
 
 
-@app.get("/datasets")
+@router.get("/datasets")
 @limiter.limit(RATE_LIMIT_READ)
 def datasets(request: Request, dataset: Optional[str] = None) -> dict:
     """What the agent is pulling from: the active Gold dataset, its tables + row
@@ -1166,7 +1143,7 @@ def datasets(request: Request, dataset: Optional[str] = None) -> dict:
     return info
 
 
-@app.post("/raw-sql", response_model=GovernedResponse, dependencies=[Depends(require_api_key)])
+@router.post("/raw-sql", response_model=GovernedResponse, dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def raw_sql(request: Request, req: SqlRequest) -> dict:
     tracer = tracing.get_tracer()
@@ -1180,7 +1157,7 @@ def raw_sql(request: Request, req: SqlRequest) -> dict:
     return out
 
 
-@app.post("/query", response_model=GovernedResponse, dependencies=[Depends(require_api_key)])
+@router.post("/query", response_model=GovernedResponse, dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_QUERY)
 def query(request: Request, req: QueryRequest) -> dict:
     _screen_question(req.question, "/query")      # before any model call (audit item 41)
@@ -1199,7 +1176,7 @@ def _feedback_store():
     return store
 
 
-@app.post("/feedback", dependencies=[Depends(require_api_key)])
+@router.post("/feedback", dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def post_feedback(request: Request, req: FeedbackRequest) -> dict:
     """Rate one answer (backlog item 24). The trace must exist, so a rating
@@ -1491,7 +1468,7 @@ def _findings_payload() -> dict:
         return out
 
 
-@app.get("/findings", response_model=FindingsResponse, dependencies=[Depends(require_api_key)])
+@router.get("/findings", response_model=FindingsResponse, dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def get_findings(request: Request) -> dict:
     """The Overview's plain-English findings (PLAN v2 item 6, D7), for key holders."""
@@ -1504,7 +1481,7 @@ def _public_rate_key(request: Request) -> str:
     return f"public:{_client_address(request)}"
 
 
-@app.get("/public/findings", response_model=FindingsResponse)
+@router.get("/public/findings", response_model=FindingsResponse)
 @limiter.limit(RATE_LIMIT_PUBLIC, key_func=_public_rate_key)
 def get_public_findings(request: Request) -> dict:
     """The same findings with no key (backlog item 9, owner's decision D1a, 2026-11-14).
@@ -1523,7 +1500,7 @@ def get_public_findings(request: Request) -> dict:
     return _findings_payload()
 
 
-@app.get("/metrics")
+@router.get("/metrics")
 def metrics() -> dict:
     """Aggregate cost and latency across all planner calls (optimization view),
     and the answer cache's hit rate (item 6)."""
@@ -1547,7 +1524,7 @@ def metrics() -> dict:
 # Read-only, behind the API key. Spans hold SQL and counts, never rows.
 # ---------------------------------------------------------------------------
 
-@app.get("/traces", dependencies=[Depends(require_api_key)])
+@router.get("/traces", dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def list_traces(request: Request, limit: int = 50, offset: int = 0) -> dict:
     tracer = tracing.get_tracer()
@@ -1556,7 +1533,7 @@ def list_traces(request: Request, limit: int = 50, offset: int = 0) -> dict:
             "note": "the trace store lives on the instance disk and resets on redeploy"}
 
 
-@app.get("/traces/{trace_id}", dependencies=[Depends(require_api_key)])
+@router.get("/traces/{trace_id}", dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def get_trace(request: Request, trace_id: str) -> dict:
     trace = tracing.get_tracer().get_trace(trace_id)
@@ -1582,7 +1559,7 @@ def get_trace(request: Request, trace_id: str) -> dict:
 # rather than a blocking call.
 # ---------------------------------------------------------------------------
 
-@app.post("/propose", dependencies=[Depends(require_api_key)])
+@router.post("/propose", dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_QUERY)
 def propose(request: Request, req: ProposeRequest) -> dict:
     """Run the agent until it drafts a consequential action, then pause."""
@@ -1597,7 +1574,7 @@ def propose(request: Request, req: ProposeRequest) -> dict:
             return agent.start(req.question, proposed_by=_acting_as(request, req.proposed_by))   # its cost is not reported: it keeps the worst case
 
 
-@app.get("/approvals", response_model=ApprovalQueueResponse, dependencies=[Depends(require_api_key)])
+@router.get("/approvals", response_model=ApprovalQueueResponse, dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def list_approvals(request: Request) -> dict:
     """The review queue: everything awaiting a human decision."""
@@ -1605,7 +1582,7 @@ def list_approvals(request: Request) -> dict:
     return {"pending": store.pending(), "metrics": store.metrics()}
 
 
-@app.get("/approvals/{approval_id}", dependencies=[Depends(require_api_key)])
+@router.get("/approvals/{approval_id}", dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def get_approval(request: Request, approval_id: str) -> dict:
     store = _STATE.get("approval_store") or ApprovalStore()
@@ -1618,7 +1595,7 @@ def get_approval(request: Request, approval_id: str) -> dict:
     return {**item, "history": store.history(approval_id)}
 
 
-@app.post("/approvals/{approval_id}", dependencies=[Depends(require_api_key)])
+@router.post("/approvals/{approval_id}", dependencies=[Depends(require_api_key)])
 @limiter.limit(RATE_LIMIT_READ)
 def decide_approval(request: Request, approval_id: str, req: DecisionRequest) -> dict:
     """Submit a decision.
@@ -1669,7 +1646,7 @@ def decide_approval(request: Request, approval_id: str, req: DecisionRequest) ->
     return out
 
 
-@app.get("/")
+@router.get("/")
 def root() -> dict:
     return {
         "service": "Security-Constrained Agent Runtime",
@@ -1677,3 +1654,44 @@ def root() -> dict:
         "endpoints": ["/health", "/schema", "/query", "/raw-sql", "/metrics",
                       "/propose", "/approvals", "/approvals/{id}"],
     }
+
+
+def create_app(settings: Optional[Settings] = None) -> FastAPI:
+    """The FastAPI app (backlog item 18, step 1c): docs switch, the route table,
+    the limiter, the middleware stack (same order as before) and /mcp.
+    `uvicorn app:app` keeps working through `app = create_app()` below. The
+    runtime itself is still module state, built by the lifespan."""
+    s = settings or _SETTINGS
+    new = FastAPI(
+        title="Security-Constrained Agent Runtime",
+        description="Governed natural-language analytics over CMS Medicare data.",
+        version=APP_VERSION,
+        lifespan=lifespan,
+        docs_url="/docs" if s.api_docs else None,
+        redoc_url="/redoc" if s.api_docs else None,
+        openapi_url="/openapi.json" if s.api_docs else None,
+        dependencies=[Depends(require_key_unless_public)],
+    )
+    # wire the limiter: state, the 429 handler, and the middleware that enforces it
+    new.state.limiter = limiter
+    new.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    new.add_middleware(SlowAPIMiddleware)
+    new.add_middleware(_AgentKillSwitch)     # inside the /v1 strip: sees /query, /propose, /mcp
+    new.add_middleware(_APIVersionPrefix)    # strips /v1 before routing (later add = outer)
+    new.add_middleware(_BodySizeLimit)       # before routing: no oversized body is parsed
+    new.add_middleware(_SecurityHeaders)     # every response, /v1 or not, 413s included
+    # Outermost (backlog item 38): request id, principal and client address for every
+    # audit event written while the request is served, /mcp and refused requests too.
+    new.add_middleware(
+        request_context.RequestContext,
+        keys=lambda: {"api": API_KEY or "", "mcp": Settings.from_env().secret("mcp_api_key") or ""},
+    )
+    new.router.routes.append(Route("/mcp", endpoint=_MCPEndpoint(),
+                                   methods=["GET", "POST", "DELETE"], include_in_schema=False))
+    # the router's own route objects, appended as they are (include_router would
+    # nest them, and request.scope["route"] -- what ROUTE_ROLES reads -- would change)
+    new.router.routes.extend(router.routes)
+    return new
+
+
+app = create_app()

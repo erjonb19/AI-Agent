@@ -156,4 +156,4 @@ Answering 1 to 5 is all this plan needs; step 1 can start the next working day a
 hard switch; 4 `src/` stays as it is; 5 settings as a plain pydantic model with `from_env()`,
 no new dependency. Small PRs, the guard modules last and alone.
 
-**Progress:** step 1a (`settings.py`, app.py's own reads) and 1b (its last two, the run-slot limits); `create_app` is step 1c -- see BACKLOG item 18.
+**Progress:** step 1a (`settings.py`, app.py's own reads) 1b (its last two, the run-slot limits) and 1c (`create_app`, routes on a router) -- see BACKLOG item 18.

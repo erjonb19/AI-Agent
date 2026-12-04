@@ -74,3 +74,11 @@ def test_app_py_reads_the_environment_only_through_settings():
     # the one read left is _env_number(name, ...), the generic numeric reader for
     # the MAX_* limits; it moves with the next slice
     assert reads == ["name"], reads
+
+
+def test_allow_open_access_is_not_stripped_so_a_padded_value_stays_closed():
+    """The auth switch keeps its old exact parsing (review of #197): only a bare
+    1/true/yes opens it; padding means it was not set on purpose."""
+    assert Settings.from_env({"ALLOW_OPEN_ACCESS": "true"}).allow_open_access
+    for v in (" true", "true ", "yes\n", "on"):
+        assert not Settings.from_env({"ALLOW_OPEN_ACCESS": v}).allow_open_access, repr(v)

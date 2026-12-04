@@ -30,8 +30,11 @@ _TRUE = {"1", "true", "yes"}
 _TRUE_ON = _TRUE | {"on"}
 
 
-def _flag(env: Mapping[str, str], name: str, true_values: set[str] = _TRUE) -> bool:
-    return env.get(name, "").strip().lower() in true_values
+def _flag(
+    env: Mapping[str, str], name: str, true_values: set[str] = _TRUE, strip: bool = True
+) -> bool:
+    v = env.get(name, "")
+    return (v.strip() if strip else v).lower() in true_values
 
 
 def _secret(env: Mapping[str, str], name: str) -> Optional[SecretStr]:
@@ -102,7 +105,9 @@ class Settings(BaseModel):
             planner_schema=e.get("PLANNER_SCHEMA", "hospital").lower(),
             api_key=_secret(e, "API_KEY"),
             mcp_api_key=_secret(e, "MCP_API_KEY"),
-            allow_open_access=_flag(e, "ALLOW_OPEN_ACCESS"),
+            # NOT stripped, exactly as app.py read it: " true" must still refuse to
+            # start rather than run with no auth (review of #197)
+            allow_open_access=_flag(e, "ALLOW_OPEN_ACCESS", strip=False),
             ui_prefill_key=_flag(e, "UI_PREFILL_KEY"),
             rate_limit_query=e.get("RATE_LIMIT_QUERY", "20/minute"),
             rate_limit_read=e.get("RATE_LIMIT_READ", "60/minute"),

@@ -1,11 +1,11 @@
 {
   "dataset": "hospital",
-  "last_refreshed": "2026-11-01",
+  "last_refreshed": "2026-12-02",
   "source": "CMS Provider Data Catalog (data.cms.gov)",
   "method": "data-refresh.yml -> fetch_cms + build_hospital_gold",
   "cadence": "monthly",
   "scheduler": ".github/workflows/data-refresh.yml (1st of month, 06:00 UTC)",
-  "row_count": 748,
-  "history_vintages": 2,
+  "row_count": 754,
+  "history_vintages": 3,
   "history_since": "2026-09-01"
 }

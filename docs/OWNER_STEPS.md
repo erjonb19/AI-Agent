@@ -612,3 +612,28 @@ same way whenever it may have leaked.
 Then tell the agent "step 17 done, A" or "step 17 done, B".
 
 **Owner's choice (2026-12-04): A, per-user keys only.** No Render change. Ticked when the owner reports the check above printed `200`.
+
+---
+
+## Decisions log, 2026-12-04 (owner, in chat)
+
+Every decision given on this date, and where it is recorded.
+
+- **Item 29:** option (c), accept as residual risk beside cross-query differencing, with a
+  pinned test -- backlog item 29 (#196).
+- **Item 18:** go; package `governed_agent`; shims; `src/` left as is; settings as a plain
+  pydantic model with `from_env()`; small PRs, guard modules last and alone -- backlog item 18
+  and `docs/plans/package-layout.md` (#197).
+- **Item 23:** hosted traces keep sending the question's hash -- backlog item 23.
+- **Item 26:** approved, paired with the data intake platform's 22.1 -- backlog item 26.
+- **Item 25:** not yet; stays blocked -- backlog item 25.
+- **Item 12 and the "Later" ideas:** stay out of scope -- backlog item 12 and "Later".
+- **Step 17:** option A, per-user keys only; the owner runs the check -- step 17 above.
+- **PRs:** merge #195 (data refresh) and #193 (actions bump) under rule 0; fix #194 (python
+  bump) -- done in this session; outcomes in the PRs.
+- **Authorization tests:** confirm SECURITY_STANDARDS 6.3 for the per-user keys and add what is
+  missing -- backlog item 22 (#199).
+- **`.claude/settings.local.json`:** in the repo's own `.gitignore` (SECURITY_STANDARDS 17.4),
+  merged under rule 0 (#200).
+- Guard, PHI and prompt PRs still need the `eval-fhir-manual.yml` comparison (unchanged rule).
+

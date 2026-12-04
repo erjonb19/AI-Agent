@@ -141,6 +141,7 @@ written UI plan first), **10** (Databricks secrets: waits for a new Databricks t
   - Done when: with the owner's two Render environment variables set, a question asked on the deploy appears in the hosted backend with its steps; the SQLite traces and Traces view are unchanged; a test shows a down, refusing or hanging backend never breaks or slows a request; what can leave the server is documented and pinned.
   - Status (2026-11-07): code, tests and setup steps in PR #55 (US region). **Phoenix Cloud no longer appears in Arize's docs** (self-hosting only; the hosted product is Arize AX, free tier 25k spans / 15 days), so Langfuse Cloud Hobby (50k units / month, 30 days, no card) is used. Owner's decision 2026-11-07: the hosted export drops the approval reason and reviewer/escalation identities and masks SQL literals; the question was to go "after the existing PHI redaction", but no free-text PHI redactor exists, so it is withheld (hash only) until the owner decides whether to build one. Remaining: the owner adds `TRACE_OTLP_ENDPOINT` and `TRACE_OTLP_HEADERS` in Render, then one live trace is checked.
   - **Skipped (owner, 2026-11-24).** No hosted tracing for now; the code from #55 stays (off unless `TRACE_OTLP_ENDPOINT` is set), and the SQLite traces and Traces view are unchanged.
+  - Owner, 2026-12-04: stays out of scope (skipped since 2026-11-24).
 
 - [x] **13. Push gate on replayed answers, plus a small live Groq check; nightly stays on Gemini** (owner, 2026-11-07; **rewritten by the owner 2026-11-08**). Pushes and the nightly share one Gemini free daily quota; on 2026-11-06 the nightly found it spent and ended inconclusive.
   - **Owner's decision (2026-11-08), replacing the Groq-only plan below:** running the full push gate live on Groq is a poor fit (5-8 pushes a day, ~6 minutes each, and one Groq organisation's 200K tokens/day shared with the Render fallback, which matters more). Instead:
@@ -559,6 +560,8 @@ What real AI, data and software engineering teams would add, checked against the
   - Still open, noted by the same review, no longer exploitable without a multiplier: an identifier or quasi-identifier compared with a literal inside a projection CASE is not refused (the WHERE/HAVING/ON/ORDER BY rule does not look at projections). An aggregate over a CASE is already refused (plain-argument rule), so no channel is known; worth closing with the same rule as WHERE.
 
 ## Later (keep, don't start)
+
+_Owner, 2026-12-04: everything in this section stays out of scope._
 
 - [ ] **MCP server over Streamable HTTP with real auth.**
   - Done when: MCP clients authenticate with OAuth 2.1.

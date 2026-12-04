@@ -556,6 +556,12 @@ What real AI, data and software engineering teams would add, checked against the
   - Over-refusal noted: age bands made by joining `range(0, 100, 10)` on a range condition are now refused; `CASE`/`floor(age_years / 10)` bucketing is the workaround.
   - Still open, noted by the same review, no longer exploitable without a multiplier: an identifier or quasi-identifier compared with a literal inside a projection CASE is not refused (the WHERE/HAVING/ON/ORDER BY rule does not look at projections). An aggregate over a CASE is already refused (plain-argument rule), so no channel is known; worth closing with the same rule as WHERE.
 
+
+- [ ] **74. ui-e2e can run out of time installing Chromium's system packages** (found 2026-12-04; `ui-e2e` on #197 and `ui-e2e-replicas` on #195, each cancelled at the 15-minute job limit).
+  - Cause, from the job logs: not a hang. `python -m playwright install --with-deps chromium` runs `apt-get install` for Chromium's system libraries every run (the cache keeps only `~/.cache/ms-playwright`, the browser). On those runs the Ubuntu mirror (`azure.archive.ubuntu.com`) was very slow: one 5.6 MB package took 3.5 minutes, one 7.8 MB package 5 minutes, and the job reached `timeout-minutes: 15` mid-download, with the `python` and `node` processes of the installer still running. The same job takes about 1.5 minutes on a normal day. The tests themselves never started, so these were not test failures.
+  - Proposed fix: give the install its own step with `timeout-minutes` (about 6) and one retry, so a slow mirror fails fast and retries instead of eating the whole job; keep the job limit. Option to measure first: drop `--with-deps` if the `ubuntu-latest` image already has the libraries Chromium needs (try it on one run; it would remove the apt step entirely). Not proposed: the Playwright container image (a new image dependency, the owner's call).
+  - Done when: the install step is bounded and retried, or removed, and a slow mirror no longer cancels the job.
+
 ## Later (keep, don't start)
 
 - [ ] **MCP server over Streamable HTTP with real auth.**

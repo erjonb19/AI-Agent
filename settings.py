@@ -1,0 +1,127 @@
+"""One typed settings object (backlog item 18, step 1a; docs/plans/package-layout.md).
+
+Every setting the API reads, with its type, default and meaning, in one place,
+instead of `os.environ.get(...)` scattered through the modules. A plain pydantic
+model filled by `from_env()` (owner's decision 5, 2026-12-04: no new dependency;
+pydantic-settings is not installed).
+
+    from settings import Settings
+    s = Settings.from_env()          # reads the environment NOW
+    s.query_mode, s.rate_limit_query, ...
+
+`from_env()` reads the environment each time it is called and caches nothing, so
+a test that sets a variable and reloads a module, or a switch read on every
+request (AGENT_DISABLED), sees the new value. Step 1a moves app.py's own reads
+here; the other modules follow in later PRs, one at a time (package-layout
+plan, "Order").
+
+Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
+object printed, logged or put in a traceback shows `**********`, never a key.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Mapping, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+_TRUE = {"1", "true", "yes"}
+_TRUE_ON = _TRUE | {"on"}
+
+
+def _flag(env: Mapping[str, str], name: str, true_values: set[str] = _TRUE) -> bool:
+    return env.get(name, "").strip().lower() in true_values
+
+
+def _secret(env: Mapping[str, str], name: str) -> Optional[SecretStr]:
+    v = env.get(name)
+    return SecretStr(v) if v else None
+
+
+class Settings(BaseModel):
+    """The API's settings. Field docs are the one-line meaning; the env name is
+    the field name in upper case unless `alias` says otherwise."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # ---- data ----------------------------------------------------------
+    hospital_gold_db: str = Field(
+        "medallion/hospital_gold.duckdb",
+        description="HOSPITAL_GOLD_DB: the hospital Gold DuckDB file",
+    )
+    fhir_gold_db: str = Field(
+        "medallion/fhir_gold.duckdb",
+        description="FHIR_GOLD_DB: the FHIR Gold DuckDB file (optional)",
+    )
+    planner_schema: str = Field(
+        "hospital", description="PLANNER_SCHEMA: the default dataset (lower-cased)"
+    )
+    # ---- auth ----------------------------------------------------------
+    api_key: Optional[SecretStr] = Field(None, description="API_KEY: the owner's admin key")
+    mcp_api_key: Optional[SecretStr] = Field(
+        None, description="MCP_API_KEY: the shared MCP key (never falls back to API_KEY)"
+    )
+    allow_open_access: bool = Field(
+        False, description="ALLOW_OPEN_ACCESS: run with no API_KEY (local dev only)"
+    )
+    ui_prefill_key: bool = Field(
+        False, description="UI_PREFILL_KEY: the UI may prefill the key (E2E / local only)"
+    )
+    # ---- limits --------------------------------------------------------
+    rate_limit_query: str = Field("20/minute", description="RATE_LIMIT_QUERY: LLM-backed routes")
+    rate_limit_read: str = Field("60/minute", description="RATE_LIMIT_READ: cheap reads")
+    rate_limit_public: str = Field(
+        "60/minute", description="RATE_LIMIT_PUBLIC: /public/findings per client"
+    )
+    rate_limit_storage: str = Field(
+        "memory://", description="RATE_LIMIT_STORAGE: slowapi's storage URI"
+    )
+    # ---- agent ---------------------------------------------------------
+    query_mode: str = Field("graph", description="QUERY_MODE: graph | single (lower-cased)")
+    agent_disabled: bool = Field(
+        False, description="AGENT_DISABLED: the kill switch, read on every request"
+    )
+    checkpoint_db: Optional[str] = Field(
+        None, description="CHECKPOINT_DB: the /query graph's SQLite checkpoints"
+    )
+    # ---- service -------------------------------------------------------
+    audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
+    api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
+    replica_name: str = Field(
+        "", description="REPLICA_NAME: X-Served-By header (two-replica runs; unset on the deploy)"
+    )
+
+    @classmethod
+    def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "Settings":
+        """Read every setting from `env` (default: os.environ), now."""
+        e = os.environ if env is None else env
+        return cls(
+            hospital_gold_db=e.get("HOSPITAL_GOLD_DB", "medallion/hospital_gold.duckdb"),
+            fhir_gold_db=e.get("FHIR_GOLD_DB", "medallion/fhir_gold.duckdb"),
+            planner_schema=e.get("PLANNER_SCHEMA", "hospital").lower(),
+            api_key=_secret(e, "API_KEY"),
+            mcp_api_key=_secret(e, "MCP_API_KEY"),
+            allow_open_access=_flag(e, "ALLOW_OPEN_ACCESS"),
+            ui_prefill_key=_flag(e, "UI_PREFILL_KEY"),
+            rate_limit_query=e.get("RATE_LIMIT_QUERY", "20/minute"),
+            rate_limit_read=e.get("RATE_LIMIT_READ", "60/minute"),
+            rate_limit_public=e.get("RATE_LIMIT_PUBLIC", "60/minute"),
+            rate_limit_storage=e.get("RATE_LIMIT_STORAGE", "memory://"),
+            query_mode=e.get("QUERY_MODE", "graph").strip().lower(),
+            agent_disabled=_flag(e, "AGENT_DISABLED", _TRUE_ON),
+            checkpoint_db=e.get("CHECKPOINT_DB") or None,
+            audit_log_dir=e.get("AUDIT_LOG_DIR", "logs"),
+            api_docs=_flag(e, "API_DOCS"),
+            replica_name=e.get("REPLICA_NAME", ""),
+        )
+
+    def secret(self, name: str) -> Optional[str]:
+        """The plain value of a secret field, for the one place that compares it."""
+        v = getattr(self, name)
+        return v.get_secret_value() if v is not None else None
+
+
+def env_name(field: str) -> str:
+    """The environment variable behind a field (documentation and tests)."""
+    return field.upper()

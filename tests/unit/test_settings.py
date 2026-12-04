@@ -1,0 +1,76 @@
+"""settings.Settings (backlog item 18, step 1a): one typed object for what app.py
+reads from the environment, with the same defaults and parsing it had."""
+
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+
+from settings import Settings, env_name  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+
+
+def test_defaults_are_what_app_py_used_before():
+    s = Settings.from_env({})
+    assert s.hospital_gold_db == "medallion/hospital_gold.duckdb"
+    assert s.fhir_gold_db == "medallion/fhir_gold.duckdb"
+    assert s.planner_schema == "hospital" and s.query_mode == "graph"
+    assert (s.rate_limit_query, s.rate_limit_read, s.rate_limit_public) == (
+        "20/minute",
+        "60/minute",
+        "60/minute",
+    )
+    assert s.rate_limit_storage == "memory://" and s.audit_log_dir == "logs"
+    assert s.api_key is None and s.mcp_api_key is None and s.checkpoint_db is None
+    assert not (s.allow_open_access or s.ui_prefill_key or s.agent_disabled or s.api_docs)
+    assert s.replica_name == ""
+
+
+def test_parsing_matches_the_old_reads():
+    s = Settings.from_env(
+        {
+            "PLANNER_SCHEMA": "FHIR",
+            "QUERY_MODE": " Single ",
+            "ALLOW_OPEN_ACCESS": "Yes",
+            "AGENT_DISABLED": "on",
+            "UI_PREFILL_KEY": " true ",
+            "API_DOCS": "0",
+            "CHECKPOINT_DB": "",
+            "AUDIT_LOG_DIR": "",
+        }
+    )
+    assert s.planner_schema == "fhir" and s.query_mode == "single"
+    assert s.allow_open_access and s.agent_disabled and s.ui_prefill_key and not s.api_docs
+    assert s.checkpoint_db is None and s.audit_log_dir == ""  # "" still turns the audit log off
+    # "on" counts only for the kill switch, as before
+    assert not Settings.from_env({"ALLOW_OPEN_ACCESS": "on"}).allow_open_access
+
+
+def test_secrets_never_show_in_a_printed_settings_object():
+    s = Settings.from_env({"API_KEY": "sk-not-real-1", "MCP_API_KEY": "sk-not-real-2"})
+    shown = repr(s) + str(s) + str(s.model_dump())
+    assert "sk-not-real" not in shown
+    assert s.secret("api_key") == "sk-not-real-1" and s.secret("mcp_api_key") == "sk-not-real-2"
+    assert Settings.from_env({"API_KEY": ""}).secret("api_key") is None
+
+
+def test_every_field_names_its_variable_and_meaning():
+    for name, field in Settings.model_fields.items():
+        assert field.description and field.description.startswith(env_name(name) + ":"), name
+
+
+def test_settings_are_read_fresh_each_time(monkeypatch):
+    monkeypatch.setenv("AGENT_DISABLED", "1")
+    assert Settings.from_env().agent_disabled
+    monkeypatch.setenv("AGENT_DISABLED", "0")
+    assert not Settings.from_env().agent_disabled
+
+
+def test_app_py_reads_the_environment_only_through_settings():
+    src = open(os.path.join(ROOT, "app.py"), encoding="utf-8").read()
+    reads = re.findall(r"os\.(?:environ\.get|getenv|environ\[)\(?([^,)\]]*)", src)
+    # the one read left is _env_number(name, ...), the generic numeric reader for
+    # the MAX_* limits; it moves with the next slice
+    assert reads == ["name"], reads

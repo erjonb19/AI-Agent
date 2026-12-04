@@ -1,7 +1,7 @@
 # Plan: one package with layers (backlog item 18)
 
-**Status: plan only, waiting for the owner's OK (written 2026-11-09, brought up to date
-2026-11-25).** Nothing has moved. The 2026-11-25 update maps the 13 modules added since
+**Status: approved by the owner on 2026-12-04 (written 2026-11-09, brought up to date
+2026-11-25).** Being built in small PRs; nothing has moved yet. The 2026-11-25 update maps the 13 modules added since
 (item 19's `state_db.py`, item 22's `user_keys.py`, item 39's `audit_store.py`, ...),
 corrects one wrong claim (pydantic-settings is in no lockfile; see Settings) and adds the
 `Dockerfile` and the commands in workflows and `docs/OWNER_STEPS.md` to "What must survive".
@@ -151,3 +151,9 @@ workflows. No eval sweep is needed: nothing a model sees changes.
    `from_env()`), or add pydantic-settings (a new dependency, needs your OK).
 
 Answering 1 to 5 is all this plan needs; step 1 can start the next working day after.
+
+**Owner's answers (2026-12-04):** 1 go; 2 the package is `governed_agent`; 3 shims, not a
+hard switch; 4 `src/` stays as it is; 5 settings as a plain pydantic model with `from_env()`,
+no new dependency. Small PRs, the guard modules last and alone.
+
+**Progress:** step 1a (`settings.py`, app.py's own reads) -- see BACKLOG item 18.

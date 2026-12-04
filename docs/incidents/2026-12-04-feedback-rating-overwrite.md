@@ -56,6 +56,22 @@ record who rated.
   `_audit_refused` event (written when an audit logger is attached). The 403 tells the caller that
   someone else rated that answer, nothing more.
 
+## What the fix did not cover
+
+- **Who may rate first.** #199 made a rating belong to whoever rated *first*, but `/feedback` only
+  checked that the trace existed (`tracing.get_tracer().get_trace`), not who had asked. So Bob could
+  be the first to rate Ann's answer, and Ann then got 403 on her own answer. The owner found this
+  reviewing #199. A trace did not record its asker.
+- Fixed in #206: `tracing.py` keeps the asker in a separate `asked_by` column (`set_asker`,
+  `asker`), outside the trace's attrs and spans, so `/traces` does not return it and the OTLP export
+  does not send it. `/query`, `/raw-sql` and `/propose` in `app.py` record it from the key (a key's
+  user, else `owner`). `/feedback` refuses anyone but the asker or an admin (403, audited). Test:
+  `test_another_user_cannot_be_first_to_rate_someone_elses_answer` in
+  `tests/integration/test_authz_6_3.py`, which failed on main (`assert 200 == 403`).
+- Still open after #206: a trace with no asker (one from before #206, or the `/findings` trace)
+  keeps the first-rater rule; the 403 tells a caller that someone else asked (not who); everyone
+  on the shared `API_KEY` is one admin "owner" and can rate any answer.
+
 ## What is left
 
 - Ratings stored before the fix have `rated_by` NULL, so the first new rating on one of them,

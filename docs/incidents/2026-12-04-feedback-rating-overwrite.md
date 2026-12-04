@@ -62,10 +62,12 @@ record who rated.
   checked that the trace existed (`tracing.get_tracer().get_trace`), not who had asked. So Bob could
   be the first to rate Ann's answer, and Ann then got 403 on her own answer. The owner found this
   reviewing #199. A trace did not record its asker.
-- Fixed in #206: `tracing.py` keeps the asker in a separate `asked_by` column (`set_asker`,
-  `asker`), outside the trace's attrs and spans, so `/traces` does not return it and the OTLP export
-  does not send it. `/query`, `/raw-sql` and `/propose` in `app.py` record it from the key (a key's
-  user, else `owner`). `/feedback` refuses anyone but the asker or an admin (403, audited). Test:
+- Fixed in #206: `tracing.py` keeps the asker in a separate `asked_by` column, written by
+  `start_trace` in the same INSERT that creates the trace (from `tracing.asking(user)`) and read by
+  `asker()`. It is outside the trace's attrs and spans, so `/traces` does not return it and the OTLP
+  export does not send it. `/query`, `/raw-sql` and `/propose` in `app.py` run inside `asking()`
+  with the key's user (else `owner`), never a name from the body. `/feedback` refuses anyone but the
+  asker or an admin (403, audited), and answers 503 if the asker cannot be read. Test:
   `test_another_user_cannot_be_first_to_rate_someone_elses_answer` in
   `tests/integration/test_authz_6_3.py`, which failed on main (`assert 200 == 403`).
 - Still open after #206: a trace with no asker (one from before #206, or the `/findings` trace)

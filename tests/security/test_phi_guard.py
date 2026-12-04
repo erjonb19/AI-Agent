@@ -2418,3 +2418,46 @@ def test_readmitted_patients_still_count_as_people():
         "ON a.patient_id = b.patient_id AND a.encounter_id <> b.encounter_id "
         "WHERE b.start_date > a.end_date AND b.start_date <= a.end_date + 30"))
     assert d.allowed, d.reason
+
+
+# ---- Item 29: accepted residual risk (owner, 2026-12-04, option c) ----------
+# A GROUP BY on a column that varies within a person (class_code,
+# condition_name) puts one person in several groups. No two numbers of such a
+# query give a small group directly, but with outside knowledge ("every woman
+# has an outpatient visit") a difference between two groups can be read as a
+# group. The same two numbers can be asked one query at a time, so a rule inside
+# one query would only move the inference to two queries: the owner accepted it
+# as residual risk beside cross-query differencing (PLAN_v2 §0.4) instead of
+# refusing "top N by patients" answers. These are pinned as ALLOWED so a change
+# to that is deliberate (a guard PR, with the owner's decision and the FHIR
+# comparison), not an accident.
+ITEM_29_ACCEPTED = {
+    "overlapping groups, one scope": (
+        "SELECT gender, class_code, count(DISTINCT patient_id) AS n "
+        "FROM gold_encounter GROUP BY gender, class_code"
+    ),
+    "people per condition (top N by patients)": (
+        "SELECT condition_name, count(DISTINCT patient_id) AS n "
+        "FROM gold_condition GROUP BY condition_name"
+    ),
+    "the same numbers one at a time (a)": (
+        "SELECT count(DISTINCT patient_id) AS n FROM gold_encounter "
+        "WHERE gender = 'female' AND class_code = 'AMB'"
+    ),
+    "the same numbers one at a time (b)": (
+        "SELECT count(DISTINCT patient_id) AS n FROM gold_encounter "
+        "WHERE gender = 'female' AND class_code = 'EMER'"
+    ),
+    "people beside rows in one scope": (
+        "SELECT count(*) AS r, count(DISTINCT patient_id) AS n FROM gold_encounter "
+        "WHERE gender = 'female' AND class_code = 'AMB'"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ITEM_29_ACCEPTED))
+def test_item_29_overlapping_groups_are_accepted_residual_risk(name):
+    d = validate_query(ITEM_29_ACCEPTED[name])
+    assert d.allowed, (name, d.reason)
+    # still under the small-group rule: every aggregate gets the 11-person HAVING
+    assert d.phi_suppressed >= 1 and "PATIENT_ID) >= 11" in (d.safe_sql or "").upper(), d.safe_sql

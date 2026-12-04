@@ -9,7 +9,7 @@ Short, blameless note (SECURITY_STANDARDS section 20). Facts only.
 - The store was an upsert on `trace_id` with no owner column. Whoever posted last for a trace id
   replaced the earlier rating and reason. Nothing recorded who rated.
 - So any key with role analyst or higher could silently replace another user's rating, if they
-  knew the trace id (16 random hex characters; `/traces` is admin-only, so in practice it had to
+  knew the trace id (16 hex characters from a uuid4, 60 random bits; `/traces` is admin-only, so in practice it had to
   be shared with them). That is a broken object-level authorization (SECURITY_STANDARDS
   6.3: "every object").
 - Impact: the integrity of ratings, which feed the thumbs-down share in `/metrics` and

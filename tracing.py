@@ -186,6 +186,10 @@ class Tracer:
             con = sqlite3.connect(self.db_path, timeout=2, check_same_thread=not shared)
             if not self._ready:
                 con.executescript(_SCHEMA)
+                try:  # who asked (review of #199); kept out of attrs, so never read or exported
+                    con.execute("ALTER TABLE traces ADD COLUMN asked_by TEXT")
+                except sqlite3.OperationalError:
+                    pass  # the column is already there
                 self._ready = True
             return con
         except Exception:
@@ -239,6 +243,15 @@ class Tracer:
             con.close()
 
     # ---------------- writing ----------------
+
+    def set_asker(self, trace_id: Optional[str], user: str) -> None:
+        """Record who asked: only /feedback reads it (asker()); not in attrs or the export."""
+        if trace_id:
+            self._write("UPDATE traces SET asked_by = ? WHERE trace_id = ?", (user, trace_id))
+
+    def asker(self, trace_id: str) -> Optional[str]:
+        rows = self._read("SELECT asked_by FROM traces WHERE trace_id = ?", (trace_id,))
+        return rows[0][0] if rows else None
 
     def start_trace(self, name: str = "run", trace_id: Optional[str] = None,
                     **attrs: Any) -> str:

@@ -11,8 +11,8 @@ pydantic-settings is not installed).
 
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
-request (AGENT_DISABLED), sees the new value. Step 1a moves app.py's own reads
-here; the other modules follow in later PRs, one at a time (package-layout
+request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
+app.py's reads here; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -35,6 +35,16 @@ def _flag(
 ) -> bool:
     v = env.get(name, "")
     return (v.strip() if strip else v).lower() in true_values
+
+
+def _number(env: Mapping[str, str], name: str, default: float, minimum: float) -> float:
+    """A number, or `default` when it is unset, not a number, or below `minimum`
+    (app.py's old `_env_number`, unchanged)."""
+    try:
+        v = float(env.get(name, default))
+    except ValueError:
+        return default
+    return v if v >= minimum else default
 
 
 def _secret(env: Mapping[str, str], name: str) -> Optional[SecretStr]:
@@ -80,6 +90,12 @@ class Settings(BaseModel):
     rate_limit_storage: str = Field(
         "memory://", description="RATE_LIMIT_STORAGE: slowapi's storage URI"
     )
+    max_concurrent_runs: float = Field(
+        4, description="MAX_CONCURRENT_RUNS: model-calling runs at once (at least 1)"
+    )
+    run_queue_wait_sec: float = Field(
+        15, description="RUN_QUEUE_WAIT_SEC: wait for a run slot before 429 (at least 0)"
+    )
     # ---- agent ---------------------------------------------------------
     query_mode: str = Field("graph", description="QUERY_MODE: graph | single (lower-cased)")
     agent_disabled: bool = Field(
@@ -113,6 +129,8 @@ class Settings(BaseModel):
             rate_limit_read=e.get("RATE_LIMIT_READ", "60/minute"),
             rate_limit_public=e.get("RATE_LIMIT_PUBLIC", "60/minute"),
             rate_limit_storage=e.get("RATE_LIMIT_STORAGE", "memory://"),
+            max_concurrent_runs=_number(e, "MAX_CONCURRENT_RUNS", 4, 1),
+            run_queue_wait_sec=_number(e, "RUN_QUEUE_WAIT_SEC", 15, 0),
             query_mode=e.get("QUERY_MODE", "graph").strip().lower(),
             agent_disabled=_flag(e, "AGENT_DISABLED", _TRUE_ON),
             checkpoint_db=e.get("CHECKPOINT_DB") or None,

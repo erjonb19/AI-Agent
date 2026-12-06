@@ -281,3 +281,21 @@ def test_feedback_retention_parses_as_before(raw, days, monkeypatch):
 def test_step_1h_modules_read_the_environment_only_through_settings(module):
     src = open(os.path.join(ROOT, module), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src), module
+
+
+# ---- step 1i: approval.py --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, days", [(None, 90), ("30", 30), ("0", 0), ("-5", -5), (" 9 ", 9), ("x", 90), ("2.5", 90)]
+)
+def test_approval_settings_keep_their_old_parsing(raw, days):
+    env = {} if raw is None else {"APPROVAL_RETENTION_DAYS": raw}
+    s = Settings.from_env(env)
+    assert s.approval_retention_days == days
+    assert s.approvals_db == "logs/approvals.sqlite"
+
+
+def test_approval_py_reads_the_environment_only_through_settings():
+    src = open(os.path.join(ROOT, "approval.py"), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src)

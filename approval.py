@@ -68,7 +68,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, TypedDict
 
-APPROVALS_DB = os.environ.get("APPROVALS_DB", "logs/approvals.sqlite")
+from settings import Settings
+
+APPROVALS_DB = Settings.from_env().approvals_db  # backlog item 18 step 1i
 
 # decision vocabulary
 APPROVE = "approve"
@@ -117,10 +119,7 @@ class ApprovalStore:
         # Backlog item 60: decided items, with the free-text question, proposal
         # and reasons, are kept APPROVAL_RETENTION_DAYS (default 90; 0 keeps
         # them forever). Pending items are never purged.
-        try:
-            days = int(os.environ.get("APPROVAL_RETENTION_DAYS", "90"))
-        except ValueError:
-            days = 90
+        days = Settings.from_env().approval_retention_days  # same parsing (int, 90 on junk)
         if days > 0:
             self.purge(days)
 

@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -194,6 +194,14 @@ class Settings(BaseModel):
     feedback_retention_days: int = Field(
         90, description="FEEDBACK_RETENTION_DAYS: ratings kept (0 or less: forever)"
     )
+    # ---- approval queue (step 1i: approval.py) ----------------------------
+    approvals_db: str = Field(
+        "logs/approvals.sqlite",
+        description="APPROVALS_DB: the queue's file when STATE_DB_URL is unset",
+    )
+    approval_retention_days: int = Field(
+        90, description="APPROVAL_RETENTION_DAYS: decided items kept (0 or less: forever)"
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -250,6 +258,8 @@ class Settings(BaseModel):
             e2e_record=e.get("E2E_RECORD") == "1",  # exactly "1", as before
             feedback_db=e.get("FEEDBACK_DB", "logs/feedback.sqlite"),
             feedback_retention_days=_int_or(e, "FEEDBACK_RETENTION_DAYS", 90),
+            approvals_db=e.get("APPROVALS_DB", "logs/approvals.sqlite"),
+            approval_retention_days=_int_or(e, "APPROVAL_RETENTION_DAYS", 90),
         )
 
     def secret(self, name: str) -> Optional[str]:

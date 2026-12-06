@@ -469,8 +469,50 @@ def test_step_1l_modules_read_the_environment_only_through_settings(module):
     assert not re.findall(r"os\.(?:environ|getenv)", src), module
 
 
-def test_the_planner_reads_only_provider_keys_directly():
-    """Step 1l moved every planner setting but the provider API keys (step 1m)."""
+def test_the_planner_reads_the_environment_only_through_settings():
+    """Step 1m moved the provider API keys, the planner's last direct reads."""
     src = open(os.path.join(ROOT, "nl_to_sql_planner.py"), encoding="utf-8").read()
-    reads = re.findall(r"os\.environ\.get\(([^)]*)\)", src)
-    assert reads == ['cfg["api_key_env"]', 'PROVIDERS[name]["api_key_env"]'], reads
+    code = "\n".join(line.split("#", 1)[0] for line in src.splitlines())  # not comments
+    assert not re.findall(r"os\.(?:environ|getenv)", code)
+
+
+# ---- step 1m: the provider API keys ---------------------------------------------
+
+_FAKE = "unit-test-" + "not-a-key"  # built, so no key-shaped literal is committed
+
+
+@pytest.mark.parametrize(
+    "env_name", ["GEMINI_API_KEY", "GROQ_API_KEY", "XAI_API_KEY", "ANTHROPIC_API_KEY"]
+)
+def test_provider_keys_are_hidden_secrets_read_by_their_env_name(env_name):
+    s = Settings.from_env({env_name: _FAKE})
+    assert s.env_secret(env_name) == _FAKE
+    assert _FAKE not in repr(s) and _FAKE not in str(s.model_dump())
+    assert Settings.from_env({env_name: ""}).env_secret(env_name) is None  # empty: not set
+    assert Settings.from_env({}).env_secret(env_name) is None
+
+
+def test_env_secret_refuses_a_name_that_is_not_a_secret():
+    with pytest.raises(KeyError):
+        Settings.from_env({}).env_secret("PLANNER_PROVIDER")
+    with pytest.raises(KeyError):
+        Settings.from_env({}).env_secret("NO_SUCH_KEY")
+
+
+def test_a_planner_without_its_key_still_refuses_to_start(monkeypatch):
+    import nl_to_sql_planner as p
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="set GEMINI_API_KEY in your environment first"):
+        p.NLToSQLPlanner(provider="gemini", fallback="none")
+
+
+def test_a_fallback_without_its_key_is_off_as_before(monkeypatch):
+    import nl_to_sql_planner as p
+
+    planner = p.NLToSQLPlanner.__new__(p.NLToSQLPlanner)
+    planner.provider = "gemini"
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    assert planner._pick_fallback("groq") is None
+    monkeypatch.setenv("GROQ_API_KEY", _FAKE)
+    assert planner._pick_fallback("groq") == "groq"

@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's, step 1l the planner's and critic.py's (not the provider keys yet); the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's, step 1l the planner's and critic.py's, step 1m the provider API keys; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -274,6 +274,13 @@ class Settings(BaseModel):
     critic_routing: bool = Field(
         True, description="CRITIC_ROUTING: 0/false/no/off records only, never re-plans"
     )
+    # ---- provider API keys (step 1m: nl_to_sql_planner.py); secrets -------
+    gemini_api_key: Optional[SecretStr] = Field(None, description="GEMINI_API_KEY: Gemini's key")
+    groq_api_key: Optional[SecretStr] = Field(None, description="GROQ_API_KEY: Groq's key")
+    xai_api_key: Optional[SecretStr] = Field(None, description="XAI_API_KEY: xAI's key")
+    anthropic_api_key: Optional[SecretStr] = Field(
+        None, description="ANTHROPIC_API_KEY: Anthropic's key"
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -348,6 +355,10 @@ class Settings(BaseModel):
             replay_source_provider=e.get("REPLAY_SOURCE_PROVIDER"),
             critic_enabled=_on_unless_off(e, "CRITIC_ENABLED"),
             critic_routing=_on_unless_off(e, "CRITIC_ROUTING"),
+            gemini_api_key=_secret(e, "GEMINI_API_KEY"),
+            groq_api_key=_secret(e, "GROQ_API_KEY"),
+            xai_api_key=_secret(e, "XAI_API_KEY"),
+            anthropic_api_key=_secret(e, "ANTHROPIC_API_KEY"),
             # llm_budget.py's old _float_env: a number of 0 or more, else the default
             llm_daily_runs=_number(e, "LLM_DAILY_RUNS", 300, 0),
             llm_daily_usd=_number(e, "LLM_DAILY_USD", 1.0, 0),
@@ -361,6 +372,16 @@ class Settings(BaseModel):
         """The plain value of a secret field, for the one place that compares it."""
         v = getattr(self, name)
         return v.get_secret_value() if v is not None else None
+
+    def env_secret(self, env_name: str) -> Optional[str]:
+        """A secret by its environment variable's name (the planner keeps that name
+        in its provider table). Only names that are secret fields are allowed."""
+        field = env_name.lower()
+        if field not in Settings.model_fields or "SecretStr" not in str(
+            Settings.model_fields[field].annotation
+        ):
+            raise KeyError(f"{env_name} is not a secret setting")
+        return self.secret(field)
 
 
 def env_name(field: str) -> str:

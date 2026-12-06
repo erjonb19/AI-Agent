@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's, step 1l the planner's and critic.py's (not the provider keys yet); the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -72,6 +72,20 @@ def _int_or(env: Mapping[str, str], name: str, default: int) -> int:
         return int(env.get(name, str(default)))
     except ValueError:
         return default
+
+
+def _float_or_zero(env: Mapping[str, str], name: str) -> float:
+    """A number, or 0 when unset, empty or not a number (nl_to_sql_planner's
+    old pacing read, unchanged)."""
+    try:
+        return float(env.get(name, "0") or 0)
+    except ValueError:
+        return 0.0
+
+
+def _on_unless_off(env: Mapping[str, str], name: str) -> bool:
+    """On unless 0/false/no/off (stripped, any case); critic.py's old read."""
+    return env.get(name, "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
 def _secret(env: Mapping[str, str], name: str) -> Optional[SecretStr]:
@@ -233,6 +247,33 @@ class Settings(BaseModel):
         "logs/api_keys.sqlite", description="KEYS_DB: per-user keys file when STATE_DB_URL is unset"
     )
     key_dir: str = Field("", description="KEY_DIR: where user_keys.py writes a new key's file")
+    # ---- planner and critic (step 1l: nl_to_sql_planner.py, critic.py) ---
+    planner_provider: str = Field(
+        "", description="PLANNER_PROVIDER: who writes the SQL (unset or empty: gemini)"
+    )
+    planner_fallback: Optional[str] = Field(
+        None, description="PLANNER_FALLBACK: retry provider (unset: groq; none/off/0: off)"
+    )
+    planner_min_interval_sec: float = Field(
+        0.0, description="PLANNER_MIN_INTERVAL_SEC: least seconds between model calls"
+    )
+    gemini_model: str = Field(
+        "gemini-flash-lite-latest", description="GEMINI_MODEL: the Gemini model"
+    )
+    anthropic_model: str = Field(
+        "claude-haiku-5-5", description="ANTHROPIC_MODEL: the Anthropic model"
+    )
+    xai_model: str = Field("grok-3", description="XAI_MODEL: the xAI model")
+    allow_replay: bool = Field(
+        False, description="ALLOW_REPLAY: 1 lets PLANNER_PROVIDER=replay start (tests only)"
+    )
+    replay_source_provider: Optional[str] = Field(
+        None, description="REPLAY_SOURCE_PROVIDER: the provider that answers record-mode misses"
+    )
+    critic_enabled: bool = Field(True, description="CRITIC_ENABLED: 0/false/no/off removes it")
+    critic_routing: bool = Field(
+        True, description="CRITIC_ROUTING: 0/false/no/off records only, never re-plans"
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -297,6 +338,16 @@ class Settings(BaseModel):
             state_db_connect_timeout=_int_at_least(e, "STATE_DB_CONNECT_TIMEOUT", 5, 1),
             audit_db=e.get("AUDIT_DB", "auto").strip(),
             llm_budget_db=e.get("LLM_BUDGET_DB", "logs/llm_budget.sqlite"),
+            planner_provider=e.get("PLANNER_PROVIDER") or "",
+            planner_fallback=e.get("PLANNER_FALLBACK"),  # None: unset; "" still means off
+            planner_min_interval_sec=_float_or_zero(e, "PLANNER_MIN_INTERVAL_SEC"),
+            gemini_model=e.get("GEMINI_MODEL", "gemini-flash-lite-latest"),
+            anthropic_model=e.get("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+            xai_model=e.get("XAI_MODEL", "grok-3"),
+            allow_replay=e.get("ALLOW_REPLAY") == "1",  # exactly "1", as before
+            replay_source_provider=e.get("REPLAY_SOURCE_PROVIDER"),
+            critic_enabled=_on_unless_off(e, "CRITIC_ENABLED"),
+            critic_routing=_on_unless_off(e, "CRITIC_ROUTING"),
             # llm_budget.py's old _float_env: a number of 0 or more, else the default
             llm_daily_runs=_number(e, "LLM_DAILY_RUNS", 300, 0),
             llm_daily_usd=_number(e, "LLM_DAILY_USD", 1.0, 0),

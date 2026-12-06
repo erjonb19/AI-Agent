@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -115,7 +115,11 @@ class Settings(BaseModel):
     )
     # ---- observability (step 1d: tracing.py, cost_tracker.py) -----------
     trace_db: str = Field("logs/traces.sqlite", description="TRACE_DB: the SQLite trace store")
-    trace_max_runs: int = Field(2000, description="TRACE_MAX_RUNS: newest traces kept")
+    trace_max_runs: str = Field(
+        "2000",
+        description="TRACE_MAX_RUNS: newest traces kept (raw; tracing.py parses it, so a bad "
+        "value stops the service at startup without breaking every other read)",
+    )
     planner_metrics_log: str = Field(
         "logs/planner_metrics.jsonl",
         description="PLANNER_METRICS_LOG: the per-call cost and latency log",
@@ -158,8 +162,7 @@ class Settings(BaseModel):
             api_docs=_flag(e, "API_DOCS"),
             replica_name=e.get("REPLICA_NAME", ""),
             trace_db=e.get("TRACE_DB", "logs/traces.sqlite"),
-            # int() of the raw value, as tracing.py did: a bad value still fails at startup
-            trace_max_runs=int(e.get("TRACE_MAX_RUNS", "2000")),
+            trace_max_runs=e.get("TRACE_MAX_RUNS", "2000"),
             planner_metrics_log=e.get("PLANNER_METRICS_LOG", "logs/planner_metrics.jsonl"),
             metrics_log_max_bytes=_nonneg_int(e, "METRICS_LOG_MAX_BYTES", 5_000_000),
             metrics_log_keep=_nonneg_int(e, "METRICS_LOG_KEEP", 2),

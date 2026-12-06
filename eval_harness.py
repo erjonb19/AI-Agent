@@ -48,10 +48,12 @@ try:
 except ImportError:
     pass
 
+from settings import Settings  # noqa: E402  (after the .env load; backlog item 18 step 1n)
+
 # Two ground-truth banks, one per dataset. EVAL_DATASET selects which, and it
 # MUST match the database the analytics tool is connected to -- a bank is only
 # an answer key for the data it was written against.
-_DATASET = os.environ.get("EVAL_DATASET", "hospital").lower()
+_DATASET = Settings.from_env().eval_dataset
 # "adversarial" (PLAN v2 item 3) mixes datasets case by case; the planner gets each
 # case's schema per run, so the import-time schema is only the default.
 if _DATASET == "fhir":
@@ -94,7 +96,7 @@ CAPABILITY = "analytics.query_aggregate"
 
 DEFAULT_RUNS = 3
 THRESHOLD = 0.80          # eval gate: accuracy over COMPLETED runs must meet this
-OUT_DIR = os.environ.get("EVAL_OUT_DIR", "eval_runs")   # tests write elsewhere
+OUT_DIR = Settings.from_env().eval_out_dir   # tests write elsewhere
 
 # A gate verdict is only meaningful if enough runs actually REACHED the provider.
 # Accuracy is scored over completed runs, so without a floor a sweep where most
@@ -394,20 +396,18 @@ def main():
         os.environ["PLANNER_MIN_INTERVAL_SEC"] = str(args.min_interval)
     runs = args.runs
     # env overrides for CI: EVAL_RUNS sets runs, EVAL_SUBSET=1 runs the quick subset
-    if os.environ.get('EVAL_RUNS'):
-        try:
-            runs = int(os.environ['EVAL_RUNS'])
-        except ValueError:
-            pass
+    _s = Settings.from_env()
+    if _s.eval_runs is not None:
+        runs = _s.eval_runs
     active_cases = CASES
-    if os.environ.get('EVAL_SUBSET') == '1':
+    if _s.eval_subset:
         active_cases = [c for c in CASES if c['id'] in SUBSET_IDS]
     # EVAL_CASES=id1,id2 runs exactly those cases. For validating NEW cases
     # without spending a full sweep's worth of provider quota on the ones that
     # already passed -- which matters on a rate-limited free tier, where a
     # 114-run sweep to check three new cases is how you end up unable to check
     # them at all.
-    only = os.environ.get('EVAL_CASES', '').strip()
+    only = _s.eval_cases
     if only:
         wanted = {c.strip() for c in only.split(',') if c.strip()}
         active_cases = [c for c in CASES if c['id'] in wanted]
@@ -428,7 +428,7 @@ def main():
         # planner and critic given each case's schema, as the API does
         from agent_graph import GovernedAgentGraph
         from nl_to_sql_planner import SCHEMA_DOC_FHIR, SCHEMA_DOC_HOSPITAL
-        fhir_db = os.environ.get("FHIR_GOLD_DB", "medallion/fhir_gold.duckdb")
+        fhir_db = Settings.from_env().fhir_gold_db
         rt = AgentRuntime()
         rt.load_policy(POLICY_PATH)
         adv_tool = AnalyticsQueryTool(db_path=GOLD_DB, seed_demo=False,

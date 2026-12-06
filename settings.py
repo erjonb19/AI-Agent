@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's, step 1l the planner's and critic.py's, step 1m the provider API keys; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's, step 1l the planner's and critic.py's, step 1m the provider API keys, step 1n the evals' (except two reads left for the owner); the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY, STATE_DB_URL, TRACE_OTLP_HEADERS and the four provider
@@ -87,6 +87,15 @@ def _float_or_zero(env: Mapping[str, str], name: str) -> float:
 def _on_unless_off(env: Mapping[str, str], name: str) -> bool:
     """On unless 0/false/no/off (stripped, any case); critic.py's old read."""
     return env.get(name, "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _int_or_none(env: Mapping[str, str], name: str) -> Optional[int]:
+    """A whole number, or None when unset, empty or not one (eval_harness.py's old
+    EVAL_RUNS read: the --runs value stays)."""
+    try:
+        return int(env.get(name) or "")
+    except ValueError:
+        return None
 
 
 def _secret(env: Mapping[str, str], name: str) -> Optional[SecretStr]:
@@ -285,6 +294,27 @@ class Settings(BaseModel):
     anthropic_api_key: Optional[SecretStr] = Field(
         None, description="ANTHROPIC_API_KEY: Anthropic's key"
     )
+    # ---- evals (step 1n: eval_harness.py, scheduled_runs.py) -------------
+    eval_dataset: str = Field(
+        "hospital", description="EVAL_DATASET: hospital | fhir | adversarial (lower-cased)"
+    )
+    eval_out_dir: str = Field("eval_runs", description="EVAL_OUT_DIR: where eval reports go")
+    eval_runs: Optional[int] = Field(
+        None, description="EVAL_RUNS: runs per case (unset or not a number: --runs)"
+    )
+    eval_subset: bool = Field(False, description="EVAL_SUBSET: 1 runs the tagged quick subset")
+    eval_cases: str = Field("", description="EVAL_CASES: comma-separated case ids to run alone")
+    scheduled_runs_db: str = Field(
+        "logs/scheduled_runs.sqlite", description="SCHEDULED_RUNS_DB: standing-question history"
+    )
+    github_run_id: Optional[str] = Field(None, description="GITHUB_RUN_ID: set by Actions")
+    github_server_url: str = Field(
+        "https://github.com", description="GITHUB_SERVER_URL: set by Actions"
+    )
+    github_repository: Optional[str] = Field(None, description="GITHUB_REPOSITORY: set by Actions")
+    github_step_summary: Optional[str] = Field(
+        None, description="GITHUB_STEP_SUMMARY: set by Actions (the job summary file)"
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -359,6 +389,16 @@ class Settings(BaseModel):
             replay_source_provider=e.get("REPLAY_SOURCE_PROVIDER"),
             critic_enabled=_on_unless_off(e, "CRITIC_ENABLED"),
             critic_routing=_on_unless_off(e, "CRITIC_ROUTING"),
+            eval_dataset=e.get("EVAL_DATASET", "hospital").lower(),
+            eval_out_dir=e.get("EVAL_OUT_DIR", "eval_runs"),
+            eval_runs=_int_or_none(e, "EVAL_RUNS"),
+            eval_subset=e.get("EVAL_SUBSET") == "1",  # exactly "1", as before
+            eval_cases=e.get("EVAL_CASES", "").strip(),
+            scheduled_runs_db=e.get("SCHEDULED_RUNS_DB", "logs/scheduled_runs.sqlite"),
+            github_run_id=e.get("GITHUB_RUN_ID"),
+            github_server_url=e.get("GITHUB_SERVER_URL", "https://github.com"),
+            github_repository=e.get("GITHUB_REPOSITORY"),
+            github_step_summary=e.get("GITHUB_STEP_SUMMARY"),
             gemini_api_key=_secret(e, "GEMINI_API_KEY"),
             groq_api_key=_secret(e, "GROQ_API_KEY"),
             xai_api_key=_secret(e, "XAI_API_KEY"),

@@ -642,3 +642,12 @@ Every decision given on this date, and where it is recorded.
   merged under rule 0 (#200).
 - Guard, PHI and prompt PRs still need the `eval-fhir-manual.yml` comparison (unchanged rule).
 
+## Decisions log, 2026-12-06 (owner, in chat)
+
+- **Item 18:** continue in small PRs, guard modules last and alone -- backlog item 18.
+- **Item 25:** hold -- backlog item 25.
+- **Item 12:** won't do -- backlog item 12.
+- **Items 10, 17 and 39:** wait on the owner -- each item.
+- **Item 26:** waits on the data intake platform's 22.1 -- backlog item 26.
+- **Item 73:** waits on the 2027-01-01 refresh PR -- backlog item 73.
+- Merging stays under rule 0.

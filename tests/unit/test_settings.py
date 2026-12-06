@@ -530,3 +530,52 @@ def test_a_fallback_without_its_key_is_off_as_before(monkeypatch):
     assert planner._pick_fallback("groq") is None
     monkeypatch.setenv("GROQ_API_KEY", _FAKE)
     assert planner._pick_fallback("groq") == "groq"
+
+
+# ---- step 1n: eval_harness.py and scheduled_runs.py -----------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, runs",
+    [(None, None), ("", None), ("3", 3), (" 2 ", 2), ("0", 0), ("x", None), ("1.5", None)],
+)
+def test_eval_runs_parses_as_before(raw, runs):
+    """None keeps the --runs value, as the old `if EVAL_RUNS: try int()` did."""
+    env = {} if raw is None else {"EVAL_RUNS": raw}
+    assert Settings.from_env(env).eval_runs == runs
+
+
+def test_eval_settings_keep_their_old_parsing():
+    s = Settings.from_env({})
+    assert (s.eval_dataset, s.eval_out_dir, s.eval_subset, s.eval_cases) == (
+        "hospital",
+        "eval_runs",
+        False,
+        "",
+    )
+    s = Settings.from_env({"EVAL_DATASET": "FHIR", "EVAL_SUBSET": "true", "EVAL_CASES": " a,b "})
+    assert (s.eval_dataset, s.eval_subset, s.eval_cases) == ("fhir", False, "a,b")
+    assert Settings.from_env({"EVAL_SUBSET": "1"}).eval_subset is True
+    gh = Settings.from_env({"GITHUB_RUN_ID": "7"})
+    assert (gh.github_run_id, gh.github_server_url, gh.github_repository) == (
+        "7",
+        "https://github.com",
+        None,
+    )
+    assert Settings.from_env({}).scheduled_runs_db == "logs/scheduled_runs.sqlite"
+
+
+@pytest.mark.parametrize("module", ["eval_harness.py", "scheduled_runs.py"])
+def test_the_evals_read_the_environment_only_through_settings(module):
+    """They still WRITE variables for the planner they import (by design), and two
+    reads wait on the owner (HOSPITAL_GOLD_DB's dataset default in eval_harness,
+    PLANNER_PROVIDER's unset-vs-empty --provider default): see BACKLOG item 18."""
+    src = open(os.path.join(ROOT, module), encoding="utf-8").read()
+    code = "\n".join(line.split("#", 1)[0] for line in src.splitlines())
+    reads = re.findall(r"os\.(?:getenv|environ\.get)\(([^,)]*)", code)
+    reads += re.findall(r"os\.environ\[([^\]]+)\](?!\s*=)", code)
+    allowed = {
+        "eval_harness.py": ['"HOSPITAL_GOLD_DB"', '"PLANNER_PROVIDER"'],
+        "scheduled_runs.py": ['"PLANNER_PROVIDER"'],
+    }[module]
+    assert reads == allowed, reads

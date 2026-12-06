@@ -45,10 +45,12 @@ from typing import Any, Callable, Optional
 
 import yaml
 
+from settings import Settings
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 SCHEDULES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schedules.yaml")
-DB_PATH = os.environ.get("SCHEDULED_RUNS_DB", "logs/scheduled_runs.sqlite")
+DB_PATH = Settings.from_env().scheduled_runs_db  # backlog item 18 step 1n
 
 DATASETS = ("hospital", "fhir")
 CADENCE_DAYS = {"weekly": 7, "monthly": 28}
@@ -391,9 +393,10 @@ def file_issues(summary_path: str) -> None:
                             "--limit", "1000", "--json", "number,title"))
     open_issues = open_issues_by_title(listed)
     run_url = ""
-    if os.environ.get("GITHUB_RUN_ID"):
-        run_url = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
-                   f"{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+    gh = Settings.from_env()
+    if gh.github_run_id:
+        run_url = (f"{gh.github_server_url}/"
+                   f"{gh.github_repository}/actions/runs/{gh.github_run_id}")
     for a in issue_actions(summary["results"], open_issues, run_url):
         if a["action"] == "open":
             _gh("issue", "create", "--title", a["title"], "--body", a["body"],
@@ -480,8 +483,9 @@ def main() -> int:
             json.dump({"exit_code": code, "dataset": args.dataset,
                        "planner": f"{agent.planner.provider} ({agent.planner._model})",
                        "results": public}, f, indent=2)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+    summary_path = Settings.from_env().github_step_summary
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as f:
             f.write(_markdown(results, code))
     return code
 

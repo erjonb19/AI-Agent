@@ -45,9 +45,9 @@ from typing import Any, Callable, Optional
 
 import yaml
 
-from settings import Settings
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from settings import Settings  # noqa: E402  (after the path insert)
 
 SCHEDULES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schedules.yaml")
 DB_PATH = Settings.from_env().scheduled_runs_db  # backlog item 18 step 1n

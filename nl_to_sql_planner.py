@@ -437,7 +437,7 @@ Columns:
 # Which schema the planner describes. Set PLANNER_SCHEMA=fhir to point the agent
 # at the clinical dataset. Must match the db_path the analytics tool is using.
 _SCHEMAS = {"hospital": SCHEMA_DOC_HOSPITAL, "fhir": SCHEMA_DOC_FHIR}
-SCHEMA_DOC = _SCHEMAS.get(Settings.from_env().planner_schema,
+SCHEMA_DOC = _SCHEMAS.get(_S.planner_schema,
                           SCHEMA_DOC_HOSPITAL)
 
 # Item 67 (audit finding 38): every piece of untrusted text the model reads --
@@ -602,7 +602,7 @@ class NLToSQLPlanner:
             self._source = (NLToSQLPlanner(provider=src, fallback="none")   # record what src wrote
                             if self._replay.record and src and src != "replay" else None)
             return
-        key = os.environ.get(cfg["api_key_env"])
+        key = Settings.from_env().env_secret(cfg["api_key_env"])  # item 18 step 1m
         if not key:
             raise SystemExit(f"set {cfg['api_key_env']} in your environment first")
         self._sdk = cfg.get("sdk", "openai")
@@ -636,7 +636,7 @@ class NLToSQLPlanner:
             raise SystemExit(f"unknown PLANNER_FALLBACK {name!r}; choose one of: "
                              f"{', '.join(sorted(p for p in PROVIDERS if p != 'replay'))}"
                              " or none")
-        if not os.environ.get(PROVIDERS[name]["api_key_env"]):
+        if not Settings.from_env().env_secret(PROVIDERS[name]["api_key_env"]):
             print(f"[planner] fallback {name} is off: {PROVIDERS[name]['api_key_env']} "
                   "is not set", file=sys.stderr)
             return None

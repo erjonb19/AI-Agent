@@ -299,3 +299,64 @@ def test_approval_settings_keep_their_old_parsing(raw, days):
 def test_approval_py_reads_the_environment_only_through_settings():
     src = open(os.path.join(ROOT, "approval.py"), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src)
+
+
+# ---- step 1j: state_db.py and audit_store.py ------------------------------------
+
+
+def test_state_db_url_is_a_hidden_secret_read_as_before(monkeypatch):
+    import state_db
+
+    url = "postgresql://u:" + "not-a-real-pw" + "@db.example.invalid/x"  # built, so no literal URL
+    s = Settings.from_env({"STATE_DB_URL": "  " + url + "  "})
+    assert "not-a-real-pw" not in repr(s) and "not-a-real-pw" not in str(s.model_dump())
+    for raw, want in ((None, ""), ("", ""), ("   ", ""), ("  " + url + "  ", url)):
+        if raw is None:
+            monkeypatch.delenv("STATE_DB_URL", raising=False)
+        else:
+            monkeypatch.setenv("STATE_DB_URL", raw)
+        assert state_db.url() == want, repr(raw)
+
+
+@pytest.mark.parametrize(
+    "raw, secs", [(None, 5), ("10", 10), (" 3 ", 3), ("0", 1), ("-4", 1), ("1.5", 5), ("x", 5)]
+)
+def test_state_db_connect_timeout_parses_as_before(raw, secs, monkeypatch):
+    import state_db
+
+    if raw is None:
+        monkeypatch.delenv("STATE_DB_CONNECT_TIMEOUT", raising=False)
+    else:
+        monkeypatch.setenv("STATE_DB_CONNECT_TIMEOUT", raw)
+    assert state_db.connect_timeout() == secs
+
+
+def test_tls_settings_keep_their_old_parsing(monkeypatch):
+    import state_db
+
+    remote = "postgresql://u@db.example.invalid/x"
+    monkeypatch.delenv("PGSSLMODE", raising=False)
+    monkeypatch.setenv("STATE_DB_SSLMODE", " Verify-Full ")
+    assert state_db.tls_kwargs(remote) == {"sslmode": "verify-full"}
+    monkeypatch.setenv("STATE_DB_SSLMODE", "disable")  # never weaker than require
+    assert state_db.tls_kwargs(remote) == {"sslmode": "require"}
+    monkeypatch.setenv("PGSSLMODE", "require")  # libpq's own setting wins
+    assert state_db.tls_kwargs(remote) == {}
+
+
+def test_audit_db_switch_parses_as_before(monkeypatch):
+    import audit_store
+
+    monkeypatch.setenv("STATE_DB_URL", "postgresql://u@db.example.invalid/x")
+    for raw, on in ((None, True), (" 0 ", False), ("0", False), ("1", True), ("", True)):
+        if raw is None:
+            monkeypatch.delenv("AUDIT_DB", raising=False)
+        else:
+            monkeypatch.setenv("AUDIT_DB", raw)
+        assert audit_store.enabled() is on, repr(raw)
+
+
+@pytest.mark.parametrize("module", ["state_db.py", "audit_store.py"])
+def test_step_1j_modules_read_the_environment_only_through_settings(module):
+    src = open(os.path.join(ROOT, module), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src), module

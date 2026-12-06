@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -202,6 +202,18 @@ class Settings(BaseModel):
     approval_retention_days: int = Field(
         90, description="APPROVAL_RETENTION_DAYS: decided items kept (0 or less: forever)"
     )
+    # ---- state store (step 1j: state_db.py, audit_store.py) -------------
+    state_db_url: Optional[SecretStr] = Field(
+        None, description="STATE_DB_URL: Postgres for durable state (a secret; unset: SQLite)"
+    )
+    pgsslmode: str = Field("", description="PGSSLMODE: libpq's own TLS mode, if set")
+    state_db_sslmode: str = Field(
+        "", description="STATE_DB_SSLMODE: a stronger TLS mode (verify-ca, verify-full)"
+    )
+    state_db_connect_timeout: int = Field(
+        5, description="STATE_DB_CONNECT_TIMEOUT: seconds to wait for Postgres (at least 1)"
+    )
+    audit_db: str = Field("auto", description="AUDIT_DB: 0 turns the audit table off")
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -260,6 +272,11 @@ class Settings(BaseModel):
             feedback_retention_days=_int_or(e, "FEEDBACK_RETENTION_DAYS", 90),
             approvals_db=e.get("APPROVALS_DB", "logs/approvals.sqlite"),
             approval_retention_days=_int_or(e, "APPROVAL_RETENTION_DAYS", 90),
+            state_db_url=_secret(e, "STATE_DB_URL"),  # state_db.url() strips it, as before
+            pgsslmode=e.get("PGSSLMODE") or "",  # only its truthiness is used
+            state_db_sslmode=e.get("STATE_DB_SSLMODE", "").strip().lower(),
+            state_db_connect_timeout=_int_at_least(e, "STATE_DB_CONNECT_TIMEOUT", 5, 1),
+            audit_db=e.get("AUDIT_DB", "auto").strip(),
         )
 
     def secret(self, name: str) -> Optional[str]:

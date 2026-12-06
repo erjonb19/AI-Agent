@@ -39,11 +39,12 @@ import atexit
 import copy
 import hashlib
 import json
-import os
 import queue
 import sys
 import threading
 from typing import Any, Optional
+
+from settings import Settings
 
 GENESIS = "0" * 64
 _COLUMNS = ("event_id", "ts", "event_type", "decision", "capability", "principal", "payload")
@@ -265,7 +266,7 @@ _WRITER_LOCK = threading.Lock()
 def enabled() -> bool:
     import state_db
 
-    return os.environ.get("AUDIT_DB", "auto").strip() != "0" and state_db.is_postgres()
+    return Settings.from_env().audit_db != "0" and state_db.is_postgres()  # item 18 step 1j
 
 
 def writer() -> Optional[Writer]:

@@ -27,9 +27,11 @@ import os
 import sqlite3
 from typing import Any, Iterator, Optional
 
+from settings import Settings
+
 
 def url() -> str:
-    return (os.environ.get("STATE_DB_URL") or "").strip()
+    return (Settings.from_env().secret("state_db_url") or "").strip()  # item 18 step 1j
 
 
 def is_postgres(u: Optional[str] = None) -> bool:
@@ -68,20 +70,18 @@ def tls_kwargs(u: Optional[str] = None) -> dict[str, str]:
             for h in params.get(key, "").split(",")
             if h.strip()
         ]
-    if params.get("sslmode") or os.environ.get("PGSSLMODE"):
+    s = Settings.from_env()
+    if params.get("sslmode") or s.pgsslmode:
         return {}
     if all(h in _LOCAL_HOSTS or h.startswith("/") for h in hosts):
         return {}  # no host at all is a local unix socket
-    mode = os.environ.get("STATE_DB_SSLMODE", "").strip().lower()
+    mode = s.state_db_sslmode
     return {"sslmode": mode if mode in _STRONG_MODES else "require"}
 
 
 def connect_timeout() -> int:
     """Seconds to wait for a Postgres connection (STATE_DB_CONNECT_TIMEOUT, default 5)."""
-    try:
-        return max(1, int(os.environ.get("STATE_DB_CONNECT_TIMEOUT", "5")))
-    except ValueError:
-        return 5
+    return Settings.from_env().state_db_connect_timeout  # same parsing (whole number, at least 1)
 
 
 def describe() -> str:

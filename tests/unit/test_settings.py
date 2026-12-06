@@ -137,3 +137,27 @@ def test_a_bad_trace_max_runs_still_fails_at_startup(monkeypatch):
 def test_moved_modules_read_the_environment_only_through_settings(module):
     src = open(os.path.join(ROOT, module), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src), module
+
+
+# ---- step 1e: trace_export.py ---------------------------------------------------
+
+
+def test_otlp_settings_keep_their_old_parsing_and_hide_the_headers():
+    s = Settings.from_env({})
+    assert (s.trace_otlp_endpoint, s.trace_otlp_project, s.trace_otlp_headers) == ("", "", None)
+    s = Settings.from_env(
+        {
+            "TRACE_OTLP_ENDPOINT": " http://localhost:6006/v1/traces ",
+            "TRACE_OTLP_PROJECT": "  ",
+            "TRACE_OTLP_HEADERS": "Authorization=Basic%20c2VjcmV0",
+        }
+    )
+    assert s.trace_otlp_endpoint == "http://localhost:6006/v1/traces"  # stripped, as before
+    assert s.trace_otlp_project == ""  # blank: trace_export uses its default project
+    assert s.secret("trace_otlp_headers") == "Authorization=Basic%20c2VjcmV0"
+    assert "c2VjcmV0" not in repr(s) and "c2VjcmV0" not in str(s.model_dump())
+
+
+def test_trace_export_reads_the_environment_only_through_settings():
+    src = open(os.path.join(ROOT, "trace_export.py"), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src)

@@ -48,11 +48,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from urllib.parse import unquote
 import threading
 from typing import Any, Optional
+
+from settings import Settings
 
 ENDPOINT_ENV = "TRACE_OTLP_ENDPOINT"
 PROJECT_ENV = "TRACE_OTLP_PROJECT"
@@ -445,11 +446,12 @@ def from_env() -> Optional[OTLPExporter]:
     """The exporter for TRACE_OTLP_ENDPOINT (with TRACE_OTLP_HEADERS), built
     once per configuration; None when unset or when the OpenTelemetry packages
     are missing."""
-    endpoint = os.environ.get(ENDPOINT_ENV, "").strip()
+    s = Settings.from_env()   # read now, every call, as before (backlog item 18 step 1e)
+    endpoint = s.trace_otlp_endpoint
     if not endpoint:
         return None
-    project = os.environ.get(PROJECT_ENV, "").strip() or DEFAULT_PROJECT
-    headers = parse_headers(os.environ.get(HEADERS_ENV, ""))
+    project = s.trace_otlp_project or DEFAULT_PROJECT
+    headers = parse_headers(s.secret("trace_otlp_headers") or "")
     key = (endpoint, project, hashlib.sha256(repr(sorted(headers.items())).encode()).hexdigest())
     with _lock:
         if key not in _cached:

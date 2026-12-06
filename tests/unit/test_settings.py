@@ -194,3 +194,48 @@ def test_answer_cache_settings_keep_their_old_defaults(monkeypatch, tmp_path):
 def test_llm_cache_reads_the_environment_only_through_settings():
     src = open(os.path.join(ROOT, "llm_cache.py"), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src)
+
+
+# ---- step 1g: versioning.py and auth_failures.py --------------------------------
+
+
+def test_the_commit_variables_are_read_raw_and_in_the_old_order(monkeypatch):
+    import versioning
+
+    s = Settings.from_env({"GITHUB_SHA": " abc ", "GIT_COMMIT": "def"})
+    assert (s.render_git_commit, s.github_sha, s.git_commit) == ("", " abc ", "def")
+    versioning.git_commit.cache_clear()
+    try:
+        monkeypatch.setenv("RENDER_GIT_COMMIT", "   ")  # blank: skipped, as before
+        monkeypatch.setenv("GITHUB_SHA", " " + "a" * 45 + " ")
+        monkeypatch.setenv("GIT_COMMIT", "b" * 40)
+        assert versioning.git_commit() == "a" * 40  # stripped, cut to 40
+    finally:
+        versioning.git_commit.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "raw, n",
+    [(None, 10), ("3", 3), (" 4 ", 4), ("0", 1), ("-2", 1), ("2.5", 10), ("x", 10), ("", 10)],
+)
+def test_auth_failure_counts_parse_as_before(raw, n):
+    env = {} if raw is None else {"AUTH_FAILURES_PER_WINDOW": raw}
+    assert Settings.from_env(env).auth_failures_per_window == n
+
+
+def test_the_lockout_flag_is_not_stripped_as_before(monkeypatch):
+    import auth_failures
+
+    assert Settings.from_env({"AUTH_FAILURE_LOCKOUT": "TRUE"}).auth_failure_lockout
+    assert not Settings.from_env({"AUTH_FAILURE_LOCKOUT": " true"}).auth_failure_lockout
+    monkeypatch.setenv("AUTH_FAILURE_LOCKOUT", "yes")
+    monkeypatch.setenv("AUTH_FAILURE_WINDOW_SEC", "60")
+    t = auth_failures.AuthFailures()
+    assert (t.lockout, t.window_sec, t.per_window) == (True, 60, 10)
+    assert auth_failures.AuthFailures(lockout=False, per_window=2).per_window == 2
+
+
+@pytest.mark.parametrize("module", ["versioning.py", "auth_failures.py"])
+def test_step_1g_modules_read_the_environment_only_through_settings(module):
+    src = open(os.path.join(ROOT, module), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src), module

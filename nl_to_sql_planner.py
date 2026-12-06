@@ -46,6 +46,10 @@ except ImportError:
 
 from openai import OpenAI
 
+from settings import Settings
+
+_S = Settings.from_env()  # read once at import, after .env (backlog item 18 step 1l)
+
 
 # ---------------------------------------------------------------------------
 # Provider config. Switch ACTIVE_PROVIDER to move between vendors. One line.
@@ -67,7 +71,7 @@ PROVIDERS = {
     "xai": {
         "base_url": "https://api.x.ai/v1",
         "api_key_env": "XAI_API_KEY",
-        "model": os.environ.get("XAI_MODEL", "grok-3"),
+        "model": _S.xai_model,
     },
     # Anthropic uses its NATIVE SDK ("sdk": "anthropic"), not the OpenAI-compat
     # endpoint. Current Claude models changed the request contract: Haiku 5.5
@@ -80,7 +84,7 @@ PROVIDERS = {
     "anthropic": {
         "sdk": "anthropic",
         "api_key_env": "ANTHROPIC_API_KEY",
-        "model": os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+        "model": _S.anthropic_model,
         # SQL writing is a narrow task; low effort keeps thinking spend down.
         "effort": "low",
         # Room for thinking + the SQL. 800 (the compat-era cap) can truncate
@@ -94,7 +98,7 @@ PROVIDERS = {
     "gemini": {
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "api_key_env": "GEMINI_API_KEY",
-        "model": os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest"),
+        "model": _S.gemini_model,
     },
     # Recorded responses for the E2E suite (replay.py, PLAN v2 7a). No network,
     # no key; a request with no recording fails loudly.
@@ -110,7 +114,7 @@ PROVIDERS = {
 # Unset means Gemini, the provider CI, both eval suites and the deploy run on
 # (owner's decision 2026-11-06; it used to fall back to Cerebras).
 DEFAULT_PROVIDER = "gemini"
-ACTIVE_PROVIDER = os.environ.get("PLANNER_PROVIDER") or DEFAULT_PROVIDER
+ACTIVE_PROVIDER = _S.planner_provider or DEFAULT_PROVIDER
 
 # Automatic fallback when the chosen provider is unavailable (backlog item 8):
 # one retry on this provider. `none` (or empty) turns it off; the eval harness
@@ -249,10 +253,7 @@ _last_call_ts = [0.0]
 
 
 def _pace_call() -> None:
-    try:
-        interval = float(os.environ.get("PLANNER_MIN_INTERVAL_SEC", "0") or 0)
-    except ValueError:
-        interval = 0.0
+    interval = Settings.from_env().planner_min_interval_sec  # every call, as before
     if interval <= 0:
         return
     with _pace_lock:
@@ -436,7 +437,7 @@ Columns:
 # Which schema the planner describes. Set PLANNER_SCHEMA=fhir to point the agent
 # at the clinical dataset. Must match the db_path the analytics tool is using.
 _SCHEMAS = {"hospital": SCHEMA_DOC_HOSPITAL, "fhir": SCHEMA_DOC_FHIR}
-SCHEMA_DOC = _SCHEMAS.get(os.environ.get("PLANNER_SCHEMA", "hospital").lower(),
+SCHEMA_DOC = _SCHEMAS.get(Settings.from_env().planner_schema,
                           SCHEMA_DOC_HOSPITAL)
 
 # Item 67 (audit finding 38): every piece of untrusted text the model reads --
@@ -590,14 +591,14 @@ class NLToSQLPlanner:
             # Test-only. Without an explicit opt-in a deploy with
             # PLANNER_PROVIDER=replay would start keyless, look healthy, and
             # answer only the recorded questions. Refuse, like a missing key.
-            if os.environ.get("ALLOW_REPLAY") != "1":
+            if not Settings.from_env().allow_replay:
                 raise SystemExit("PLANNER_PROVIDER=replay is for the E2E suite only; "
                                  "set ALLOW_REPLAY=1 to use it")
             import replay
             self._sdk, self._model, self.provider = "replay", cfg["model"], provider
             self._replay = replay.ReplayStore.from_env()
             # record mode only: the real provider that answers misses
-            src = os.environ.get("REPLAY_SOURCE_PROVIDER")
+            src = Settings.from_env().replay_source_provider
             self._source = (NLToSQLPlanner(provider=src, fallback="none")   # record what src wrote
                             if self._replay.record and src and src != "replay" else None)
             return
@@ -623,8 +624,11 @@ class NLToSQLPlanner:
         startup, like an unknown provider; a fallback without its key is simply
         off (the deploy still runs on its primary), and said so once.
         """
-        name = fallback if fallback is not None else os.environ.get(
-            "PLANNER_FALLBACK", DEFAULT_FALLBACK)
+        if fallback is not None:
+            name = fallback
+        else:
+            env_fallback = Settings.from_env().planner_fallback
+            name = DEFAULT_FALLBACK if env_fallback is None else env_fallback
         name = (name or "").strip().lower()
         if name in ("", "none", "off", "0", self.provider):
             return None
@@ -702,7 +706,7 @@ class NLToSQLPlanner:
         import llm_cache
         ckey = None
         # never in replay record mode: a recording must hold what a model wrote
-        if llm_cache.enabled() and os.environ.get("E2E_RECORD") != "1":
+        if llm_cache.enabled() and not Settings.from_env().e2e_record:
             ckey = llm_cache.key(role, system, user, self.provider, self._model)
             hit = llm_cache.get_cache().get(ckey)
             if hit is not None:

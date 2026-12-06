@@ -409,3 +409,68 @@ def test_key_store_settings_keep_their_old_defaults():
 def test_step_1k_modules_read_the_environment_only_through_settings(module):
     src = open(os.path.join(ROOT, module), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src), module
+
+
+# ---- step 1l: nl_to_sql_planner.py and critic.py --------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, on", [(None, True), ("1", True), ("", True), (" OFF ", False), ("No", False), ("x", True)]
+)
+def test_critic_switches_parse_as_before(raw, on, monkeypatch):
+    import critic
+
+    for name in ("CRITIC_ENABLED", "CRITIC_ROUTING"):
+        if raw is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, raw)
+    assert critic.enabled() is on and critic.routing() is on
+
+
+@pytest.mark.parametrize(
+    "raw, secs", [(None, 0.0), ("", 0.0), ("5", 5.0), ("0.5", 0.5), ("-2", -2.0), ("x", 0.0)]
+)
+def test_planner_pacing_parses_as_before(raw, secs):
+    env = {} if raw is None else {"PLANNER_MIN_INTERVAL_SEC": raw}
+    assert Settings.from_env(env).planner_min_interval_sec == secs
+
+
+def test_planner_switches_keep_their_old_meaning():
+    s = Settings.from_env({})
+    assert (s.planner_provider, s.planner_fallback, s.replay_source_provider) == ("", None, None)
+    assert (s.gemini_model, s.anthropic_model, s.xai_model) == (
+        "gemini-flash-lite-latest",
+        "claude-haiku-5-5",
+        "grok-3",
+    )
+    assert s.allow_replay is False
+    assert Settings.from_env({"PLANNER_FALLBACK": ""}).planner_fallback == ""  # "" stays: off
+    assert Settings.from_env({"ALLOW_REPLAY": "true"}).allow_replay is False  # exactly "1"
+    assert Settings.from_env({"PLANNER_PROVIDER": ""}).planner_provider == ""  # -> gemini
+
+
+def test_the_fallback_reads_the_setting_and_an_argument_still_wins(monkeypatch):
+    import nl_to_sql_planner as p
+
+    planner = p.NLToSQLPlanner.__new__(p.NLToSQLPlanner)
+    planner.provider = "gemini"
+    monkeypatch.setenv("PLANNER_FALLBACK", "off")
+    assert planner._pick_fallback(None) is None
+    monkeypatch.setenv("PLANNER_FALLBACK", "nonsense")
+    with pytest.raises(SystemExit):
+        planner._pick_fallback(None)
+    assert planner._pick_fallback("none") is None  # the argument wins over the setting
+
+
+@pytest.mark.parametrize("module", ["critic.py"])
+def test_step_1l_modules_read_the_environment_only_through_settings(module):
+    src = open(os.path.join(ROOT, module), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src), module
+
+
+def test_the_planner_reads_only_provider_keys_directly():
+    """Step 1l moved every planner setting but the provider API keys (step 1m)."""
+    src = open(os.path.join(ROOT, "nl_to_sql_planner.py"), encoding="utf-8").read()
+    reads = re.findall(r"os\.environ\.get\(([^)]*)\)", src)
+    assert reads == ['cfg["api_key_env"]', 'PROVIDERS[name]["api_key_env"]'], reads

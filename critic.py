@@ -28,9 +28,10 @@ Switches (environment):
 from __future__ import annotations
 
 import json
-import os
 import re
 from typing import Any, Optional
+
+from settings import Settings
 
 APPROVE, REVISE, UNAVAILABLE = "approve", "revise", "unavailable"
 
@@ -47,11 +48,11 @@ def is_refusal(sql: Optional[str]) -> bool:
 
 
 def enabled() -> bool:
-    return os.environ.get("CRITIC_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+    return Settings.from_env().critic_enabled  # read on every call, as before
 
 
 def routing() -> bool:
-    return os.environ.get("CRITIC_ROUTING", "1").strip().lower() not in {"0", "false", "no", "off"}
+    return Settings.from_env().critic_routing
 
 
 def parse_verdict(text: Optional[str]) -> dict[str, Any]:

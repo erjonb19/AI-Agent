@@ -101,3 +101,39 @@ def test_allow_open_access_is_not_stripped_so_a_padded_value_stays_closed():
     assert Settings.from_env({"ALLOW_OPEN_ACCESS": "true"}).allow_open_access
     for v in (" true", "true ", "yes\n", "on"):
         assert not Settings.from_env({"ALLOW_OPEN_ACCESS": v}).allow_open_access, repr(v)
+
+
+# ---- step 1d: tracing.py and cost_tracker.py ------------------------------------
+
+
+def test_observability_settings_keep_their_old_defaults_and_parsing():
+    s = Settings.from_env({})
+    assert (s.trace_db, s.trace_max_runs) == ("logs/traces.sqlite", "2000")
+    assert s.planner_metrics_log == "logs/planner_metrics.jsonl"
+    assert (s.metrics_log_max_bytes, s.metrics_log_keep) == (5_000_000, 2)
+    s = Settings.from_env({"METRICS_LOG_MAX_BYTES": "-5", "METRICS_LOG_KEEP": "x"})
+    assert (s.metrics_log_max_bytes, s.metrics_log_keep) == (0, 2)  # max(0, n); junk -> default
+    s = Settings.from_env({"METRICS_LOG_MAX_BYTES": " 10 ", "TRACE_MAX_RUNS": "7"})
+    assert (s.metrics_log_max_bytes, s.trace_max_runs) == (10, "7")
+
+
+def test_a_bad_trace_max_runs_still_fails_at_startup(monkeypatch):
+    """tracing.py did int(...) at import, so a bad value stopped the service; it
+    still does, and only there: other reads (the per-request kill switch) are
+    not affected by it."""
+    import importlib
+
+    import tracing
+
+    monkeypatch.setenv("TRACE_MAX_RUNS", "lots")
+    assert Settings.from_env().trace_max_runs == "lots"  # every other read still works
+    with pytest.raises(ValueError):
+        importlib.reload(tracing)
+    monkeypatch.setenv("TRACE_MAX_RUNS", "2000")
+    importlib.reload(tracing)  # leave the module as the other tests expect it
+
+
+@pytest.mark.parametrize("module", ["tracing.py", "cost_tracker.py"])
+def test_moved_modules_read_the_environment_only_through_settings(module):
+    src = open(os.path.join(ROOT, module), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src), module

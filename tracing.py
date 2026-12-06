@@ -46,8 +46,11 @@ import time
 import uuid
 from typing import Any, Iterator, Optional
 
-TRACE_DB = os.environ.get("TRACE_DB", "logs/traces.sqlite")
-TRACE_MAX_RUNS = int(os.environ.get("TRACE_MAX_RUNS", "2000"))
+from settings import Settings
+
+_SETTINGS = Settings.from_env()   # backlog item 18 step 1d: every env read through settings.py
+TRACE_DB = _SETTINGS.trace_db
+TRACE_MAX_RUNS = int(_SETTINGS.trace_max_runs)   # a bad value fails here, at startup, as before
 
 _FORBIDDEN_KEYS = {"rows", "result", "results"}
 _ATTR_MAX_CHARS = 4000

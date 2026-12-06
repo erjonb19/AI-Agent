@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -128,6 +128,15 @@ class Settings(BaseModel):
         5_000_000, description="METRICS_LOG_MAX_BYTES: rotate the metrics log past this size"
     )
     metrics_log_keep: int = Field(2, description="METRICS_LOG_KEEP: rotated metrics logs kept")
+    trace_otlp_endpoint: str = Field(
+        "", description="TRACE_OTLP_ENDPOINT: mirror traces over OTLP here (unset: off)"
+    )
+    trace_otlp_project: str = Field(
+        "", description="TRACE_OTLP_PROJECT: project name sent with them (unset: the default)"
+    )
+    trace_otlp_headers: Optional[SecretStr] = Field(
+        None, description="TRACE_OTLP_HEADERS: auth headers for a hosted backend (a secret)"
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -166,6 +175,9 @@ class Settings(BaseModel):
             planner_metrics_log=e.get("PLANNER_METRICS_LOG", "logs/planner_metrics.jsonl"),
             metrics_log_max_bytes=_nonneg_int(e, "METRICS_LOG_MAX_BYTES", 5_000_000),
             metrics_log_keep=_nonneg_int(e, "METRICS_LOG_KEEP", 2),
+            trace_otlp_endpoint=e.get("TRACE_OTLP_ENDPOINT", "").strip(),
+            trace_otlp_project=e.get("TRACE_OTLP_PROJECT", "").strip(),
+            trace_otlp_headers=_secret(e, "TRACE_OTLP_HEADERS"),
         )
 
     def secret(self, name: str) -> Optional[str]:

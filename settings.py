@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -214,6 +214,25 @@ class Settings(BaseModel):
         5, description="STATE_DB_CONNECT_TIMEOUT: seconds to wait for Postgres (at least 1)"
     )
     audit_db: str = Field("auto", description="AUDIT_DB: 0 turns the audit table off")
+    # ---- model budget and per-user keys (step 1k: llm_budget.py, user_keys.py)
+    llm_budget_db: str = Field(
+        "logs/llm_budget.sqlite",
+        description="LLM_BUDGET_DB: budget file when STATE_DB_URL is unset",
+    )
+    llm_daily_runs: float = Field(300, description="LLM_DAILY_RUNS: model runs per UTC day (0+)")
+    llm_daily_usd: float = Field(
+        1.0, description="LLM_DAILY_USD: estimated model spend per day (0+)"
+    )
+    llm_key_daily_runs: float = Field(
+        50, description="LLM_KEY_DAILY_RUNS: model runs per user key per day (0+)"
+    )
+    llm_key_daily_usd: float = Field(
+        0.25, description="LLM_KEY_DAILY_USD: estimated spend per user key per day (0+)"
+    )
+    keys_db: str = Field(
+        "logs/api_keys.sqlite", description="KEYS_DB: per-user keys file when STATE_DB_URL is unset"
+    )
+    key_dir: str = Field("", description="KEY_DIR: where user_keys.py writes a new key's file")
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -277,6 +296,14 @@ class Settings(BaseModel):
             state_db_sslmode=e.get("STATE_DB_SSLMODE", "").strip().lower(),
             state_db_connect_timeout=_int_at_least(e, "STATE_DB_CONNECT_TIMEOUT", 5, 1),
             audit_db=e.get("AUDIT_DB", "auto").strip(),
+            llm_budget_db=e.get("LLM_BUDGET_DB", "logs/llm_budget.sqlite"),
+            # llm_budget.py's old _float_env: a number of 0 or more, else the default
+            llm_daily_runs=_number(e, "LLM_DAILY_RUNS", 300, 0),
+            llm_daily_usd=_number(e, "LLM_DAILY_USD", 1.0, 0),
+            llm_key_daily_runs=_number(e, "LLM_KEY_DAILY_RUNS", 50, 0),
+            llm_key_daily_usd=_number(e, "LLM_KEY_DAILY_USD", 0.25, 0),
+            keys_db=e.get("KEYS_DB", "logs/api_keys.sqlite"),
+            key_dir=e.get("KEY_DIR", os.path.join(os.path.expanduser("~"), ".gca", "keys")),
         )
 
     def secret(self, name: str) -> Optional[str]:

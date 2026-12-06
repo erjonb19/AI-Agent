@@ -48,9 +48,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from settings import Settings
+
 ROLES = ("viewer", "analyst", "reviewer", "admin")
 RANK = {r: i for i, r in enumerate(ROLES)}
-KEYS_DB = os.environ.get("KEYS_DB", "logs/api_keys.sqlite")
+KEYS_DB = Settings.from_env().keys_db  # backlog item 18 step 1k
 _KEY = re.compile(r"gca_([0-9a-f]{12})_([A-Za-z0-9_-]{43})")
 _USER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 
@@ -209,7 +211,7 @@ class KeyStore:
         return Identity(user=row["user_name"], role=row["role"], key_id=key_id, source="key")
 
 
-KEY_DIR = os.environ.get("KEY_DIR", os.path.join(os.path.expanduser("~"), ".gca", "keys"))
+KEY_DIR = Settings.from_env().key_dir
 
 
 def _key_folder(out_dir: Optional[str]) -> str:

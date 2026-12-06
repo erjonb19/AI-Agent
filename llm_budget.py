@@ -32,24 +32,17 @@ set.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
+
+from settings import Settings
 
 _log = logging.getLogger("llm_budget")
 
 PROMPT_TOKENS_WORST = 4000  # the largest prompt the planner sends (scheduled_runs.py)
 DEFAULT_MAX_OUTPUT_TOKENS = 800
 CALLS_PER_ATTEMPT = 2  # plan + critic
-
-
-def _float_env(name: str, default: float) -> float:
-    try:
-        v = float(os.environ.get(name, default))
-    except ValueError:
-        return default
-    return v if v >= 0 else default
 
 
 def worst_case_usd(planner: Any, max_attempts: int) -> float:
@@ -90,7 +83,7 @@ class BudgetExceeded(Exception):
         self.unavailable = unavailable  # the store could not be reached (503, not 429)
 
 
-BUDGET_DB = os.environ.get("LLM_BUDGET_DB", "logs/llm_budget.sqlite")
+BUDGET_DB = Settings.from_env().llm_budget_db  # backlog item 18 step 1k
 _EPS = 1e-12
 
 
@@ -230,8 +223,10 @@ class DailyBudget:
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         store_path: Optional[str] = None,
     ):
-        self.max_runs = int(max_runs if max_runs is not None else _float_env("LLM_DAILY_RUNS", 300))
-        self.max_usd = float(max_usd if max_usd is not None else _float_env("LLM_DAILY_USD", 1.0))
+        self.max_runs = int(
+            max_runs if max_runs is not None else Settings.from_env().llm_daily_runs
+        )
+        self.max_usd = float(max_usd if max_usd is not None else Settings.from_env().llm_daily_usd)
         self.now = now
         self._lock = threading.Lock()
         self._day = ""
@@ -403,10 +398,10 @@ class KeyBudget:
         store_path: Optional[str] = None,
     ):
         self.max_runs = int(
-            max_runs if max_runs is not None else _float_env("LLM_KEY_DAILY_RUNS", 50)
+            max_runs if max_runs is not None else Settings.from_env().llm_key_daily_runs
         )
         self.max_usd = float(
-            max_usd if max_usd is not None else _float_env("LLM_KEY_DAILY_USD", 0.25)
+            max_usd if max_usd is not None else Settings.from_env().llm_key_daily_usd
         )
         self.now = now
         self._lock = threading.Lock()

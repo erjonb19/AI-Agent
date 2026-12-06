@@ -24,22 +24,19 @@ for the owner to finish.
 
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import state_db
+from settings import Settings
 
-FEEDBACK_DB = os.environ.get("FEEDBACK_DB", "logs/feedback.sqlite")
+FEEDBACK_DB = Settings.from_env().feedback_db  # backlog item 18 step 1h
 RATINGS = ("up", "down")
 MAX_REASON_CHARS = 500
 
 
 def retention_days() -> int:
-    try:
-        return int(os.environ.get("FEEDBACK_RETENTION_DAYS", "90"))
-    except ValueError:
-        return 90
+    return Settings.from_env().feedback_retention_days  # read when a store is made, as before
 
 
 class FeedbackStore:

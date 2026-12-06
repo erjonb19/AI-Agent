@@ -492,11 +492,25 @@ def test_provider_keys_are_hidden_secrets_read_by_their_env_name(env_name):
     assert Settings.from_env({}).env_secret(env_name) is None
 
 
-def test_env_secret_refuses_a_name_that_is_not_a_secret():
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PLANNER_PROVIDER",
+        "NO_SUCH_KEY",
+        "",
+        "__class__",
+        "model_fields",
+        "API_KEY",
+        "MCP_API_KEY",
+        "STATE_DB_URL",
+        "TRACE_OTLP_HEADERS",
+        "gemini_api_key",
+    ],
+)
+def test_env_secret_gives_only_the_four_provider_keys(name):
+    """Review of #218: not other settings, not other secrets, not another spelling."""
     with pytest.raises(KeyError):
-        Settings.from_env({}).env_secret("PLANNER_PROVIDER")
-    with pytest.raises(KeyError):
-        Settings.from_env({}).env_secret("NO_SUCH_KEY")
+        Settings.from_env({name.upper() or "X": _FAKE}).env_secret(name)
 
 
 def test_a_planner_without_its_key_still_refuses_to_start(monkeypatch):

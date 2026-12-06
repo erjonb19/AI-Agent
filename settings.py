@@ -15,7 +15,8 @@ request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
 app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's, step 1i approval.py's, step 1j state_db.py's and audit_store.py's, step 1k llm_budget.py's and user_keys.py's, step 1l the planner's and critic.py's, step 1m the provider API keys; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
-Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
+Secrets (API_KEY, MCP_API_KEY, STATE_DB_URL, TRACE_OTLP_HEADERS and the four provider
+API keys) are held as pydantic `SecretStr`, so a Settings
 object printed, logged or put in a traceback shows `**********`, never a key.
 """
 
@@ -91,6 +92,9 @@ def _on_unless_off(env: Mapping[str, str], name: str) -> bool:
 def _secret(env: Mapping[str, str], name: str) -> Optional[SecretStr]:
     v = env.get(name)
     return SecretStr(v) if v else None
+
+
+_PROVIDER_KEYS = frozenset({"GEMINI_API_KEY", "GROQ_API_KEY", "XAI_API_KEY", "ANTHROPIC_API_KEY"})
 
 
 class Settings(BaseModel):
@@ -374,14 +378,12 @@ class Settings(BaseModel):
         return v.get_secret_value() if v is not None else None
 
     def env_secret(self, env_name: str) -> Optional[str]:
-        """A secret by its environment variable's name (the planner keeps that name
-        in its provider table). Only names that are secret fields are allowed."""
-        field = env_name.lower()
-        if field not in Settings.model_fields or "SecretStr" not in str(
-            Settings.model_fields[field].annotation
-        ):
-            raise KeyError(f"{env_name} is not a secret setting")
-        return self.secret(field)
+        """A provider API key by its environment variable's name (the planner keeps
+        that name in its provider table). Only the four provider keys, spelled
+        exactly, are allowed: not other secrets, not other settings."""
+        if env_name not in _PROVIDER_KEYS:
+            raise KeyError(f"{env_name} is not a provider key setting")
+        return self.secret(env_name.lower())
 
 
 def env_name(field: str) -> str:

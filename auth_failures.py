@@ -24,19 +24,13 @@ attempt. Turn the lockout on where the client address is real.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from typing import Any, Callable, Optional
 
+from settings import Settings
+
 log = logging.getLogger("governed.auth")
-
-
-def _int_env(name: str, default: int, minimum: int) -> int:
-    try:
-        return max(minimum, int(os.environ.get(name, default)))
-    except ValueError:
-        return default
 
 
 class AuthFailures:
@@ -51,14 +45,11 @@ class AuthFailures:
         lockout: Optional[bool] = None,
         clock: Callable[[], float] = time.monotonic,
     ):
-        self.per_window = (
-            per_window if per_window is not None else _int_env("AUTH_FAILURES_PER_WINDOW", 10, 1)
-        )
-        self.window_sec = (
-            window_sec if window_sec is not None else _int_env("AUTH_FAILURE_WINDOW_SEC", 300, 1)
-        )
+        s = Settings.from_env()  # read when the throttle is made, as before (item 18 step 1g)
+        self.per_window = per_window if per_window is not None else s.auth_failures_per_window
+        self.window_sec = window_sec if window_sec is not None else s.auth_failure_window_sec
         if lockout is None:
-            lockout = os.environ.get("AUTH_FAILURE_LOCKOUT", "").lower() in {"1", "true", "yes"}
+            lockout = s.auth_failure_lockout
         self.lockout = lockout
         self.clock = clock
         self._lock = threading.Lock()

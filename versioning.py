@@ -23,13 +23,16 @@ import os
 import subprocess
 from typing import Any, Optional
 
+from settings import Settings
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
 @functools.lru_cache(maxsize=1)
 def git_commit() -> str:
-    for var in ("RENDER_GIT_COMMIT", "GITHUB_SHA", "GIT_COMMIT"):
-        v = (os.environ.get(var) or "").strip()
+    s = Settings.from_env()  # backlog item 18 step 1g
+    for raw in (s.render_git_commit, s.github_sha, s.git_commit):
+        v = raw.strip()
         if v:
             return v[:40]
     try:

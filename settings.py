@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -52,6 +52,15 @@ def _nonneg_int(env: Mapping[str, str], name: str, default: int) -> int:
     (cost_tracker's old `_int_env`, unchanged)."""
     try:
         return max(0, int(env.get(name, default)))
+    except ValueError:
+        return default
+
+
+def _int_at_least(env: Mapping[str, str], name: str, default: int, minimum: int) -> int:
+    """A whole number raised to `minimum`, or `default` when it is not one
+    (auth_failures.py's old `_int_env`, unchanged)."""
+    try:
+        return max(minimum, int(env.get(name, default)))
     except ValueError:
         return default
 
@@ -148,6 +157,22 @@ class Settings(BaseModel):
         "86400",
         description="LLM_CACHE_TTL_SEC: how long an entry lives (raw; llm_cache.py parses it)",
     )
+    # ---- version on every answer (step 1g: versioning.py) ----------------
+    render_git_commit: str = Field("", description="RENDER_GIT_COMMIT: the commit (Render sets it)")
+    github_sha: str = Field("", description="GITHUB_SHA: the commit (GitHub Actions sets it)")
+    git_commit: str = Field(
+        "", description="GIT_COMMIT: the commit (anything else, e.g. the image)"
+    )
+    # ---- failed-key throttle (step 1g: auth_failures.py) ------------------
+    auth_failures_per_window: int = Field(
+        10, description="AUTH_FAILURES_PER_WINDOW: refused keys per client before 429 (at least 1)"
+    )
+    auth_failure_window_sec: int = Field(
+        300, description="AUTH_FAILURE_WINDOW_SEC: the counting window (at least 1)"
+    )
+    auth_failure_lockout: bool = Field(
+        False, description="AUTH_FAILURE_LOCKOUT: also refuse a good key while throttled"
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -192,6 +217,13 @@ class Settings(BaseModel):
             llm_cache=e.get("LLM_CACHE", "1").strip().lower() not in ("0", "false", "no", "off"),
             llm_cache_db=e.get("LLM_CACHE_DB", os.path.join("logs", "llm_cache.sqlite")),
             llm_cache_ttl_sec=e.get("LLM_CACHE_TTL_SEC", "86400"),
+            render_git_commit=e.get("RENDER_GIT_COMMIT") or "",
+            github_sha=e.get("GITHUB_SHA") or "",
+            git_commit=e.get("GIT_COMMIT") or "",
+            auth_failures_per_window=_int_at_least(e, "AUTH_FAILURES_PER_WINDOW", 10, 1),
+            auth_failure_window_sec=_int_at_least(e, "AUTH_FAILURE_WINDOW_SEC", 300, 1),
+            # lower-cased, NOT stripped, exactly as auth_failures.py read it
+            auth_failure_lockout=_flag(e, "AUTH_FAILURE_LOCKOUT", strip=False),
         )
 
     def secret(self, name: str) -> Optional[str]:

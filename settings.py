@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -137,6 +137,17 @@ class Settings(BaseModel):
     trace_otlp_headers: Optional[SecretStr] = Field(
         None, description="TRACE_OTLP_HEADERS: auth headers for a hosted backend (a secret)"
     )
+    # ---- answer cache (step 1f: llm_cache.py) ----------------------------
+    llm_cache: bool = Field(
+        True, description="LLM_CACHE: cache the model's text (0/false/no/off: off)"
+    )
+    llm_cache_db: str = Field(
+        "logs/llm_cache.sqlite", description="LLM_CACHE_DB: the answer cache's SQLite file"
+    )
+    llm_cache_ttl_sec: str = Field(
+        "86400",
+        description="LLM_CACHE_TTL_SEC: how long an entry lives (raw; llm_cache.py parses it)",
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -178,6 +189,9 @@ class Settings(BaseModel):
             trace_otlp_endpoint=e.get("TRACE_OTLP_ENDPOINT", "").strip(),
             trace_otlp_project=e.get("TRACE_OTLP_PROJECT", "").strip(),
             trace_otlp_headers=_secret(e, "TRACE_OTLP_HEADERS"),
+            llm_cache=e.get("LLM_CACHE", "1").strip().lower() not in ("0", "false", "no", "off"),
+            llm_cache_db=e.get("LLM_CACHE_DB", os.path.join("logs", "llm_cache.sqlite")),
+            llm_cache_ttl_sec=e.get("LLM_CACHE_TTL_SEC", "86400"),
         )
 
     def secret(self, name: str) -> Optional[str]:

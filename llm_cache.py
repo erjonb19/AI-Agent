@@ -34,12 +34,14 @@ import threading
 import time
 from typing import Any, Optional
 
+from settings import Settings
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 GUARD_FILES = ("sql_guard.py", "phi_guard.py", "phi_columns.yaml")
 
 
 def enabled() -> bool:
-    return os.environ.get("LLM_CACHE", "1").strip().lower() not in ("0", "false", "no", "off")
+    return Settings.from_env().llm_cache  # read on every call, as before
 
 
 @functools.lru_cache(maxsize=1)
@@ -93,10 +95,10 @@ def key(role: str, system: str, user: str, provider: str, model: str) -> str:
 
 class LLMCache:
     def __init__(self, path: Optional[str] = None, ttl_sec: Optional[float] = None):
-        self.path = path or os.environ.get("LLM_CACHE_DB", os.path.join("logs", "llm_cache.sqlite"))
-        self.ttl = float(
-            ttl_sec if ttl_sec is not None else os.environ.get("LLM_CACHE_TTL_SEC", "86400")
-        )
+        s = Settings.from_env()  # backlog item 18 step 1f
+        self.path = path or s.llm_cache_db
+        # parsed here, as before: a bad value fails when the cache is made, nowhere else
+        self.ttl = float(ttl_sec if ttl_sec is not None else s.llm_cache_ttl_sec)
         self.hits = 0
         self.misses = 0
         self.evictions = 0

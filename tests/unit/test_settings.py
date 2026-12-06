@@ -161,3 +161,36 @@ def test_otlp_settings_keep_their_old_parsing_and_hide_the_headers():
 def test_trace_export_reads_the_environment_only_through_settings():
     src = open(os.path.join(ROOT, "trace_export.py"), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src)
+
+
+# ---- step 1f: llm_cache.py ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, on",
+    [(None, True), ("1", True), ("", True), (" OFF ", False), ("0", False), ("no", False)],
+)
+def test_the_answer_cache_switch_parses_as_before(raw, on):
+    env = {} if raw is None else {"LLM_CACHE": raw}
+    assert Settings.from_env(env).llm_cache is on
+
+
+def test_answer_cache_settings_keep_their_old_defaults(monkeypatch, tmp_path):
+    import llm_cache
+
+    s = Settings.from_env({})
+    assert s.llm_cache_db == os.path.join("logs", "llm_cache.sqlite")
+    assert s.llm_cache_ttl_sec == "86400"
+    monkeypatch.setenv("LLM_CACHE_DB", str(tmp_path / "c.sqlite"))
+    monkeypatch.setenv("LLM_CACHE_TTL_SEC", "60")
+    c = llm_cache.LLMCache()
+    assert (c.path, c.ttl) == (str(tmp_path / "c.sqlite"), 60.0)
+    monkeypatch.setenv("LLM_CACHE_TTL_SEC", "soon")
+    with pytest.raises(ValueError):  # parsed where the cache is made, as before
+        llm_cache.LLMCache()
+    assert Settings.from_env().llm_cache_ttl_sec == "soon"  # other reads are unaffected
+
+
+def test_llm_cache_reads_the_environment_only_through_settings():
+    src = open(os.path.join(ROOT, "llm_cache.py"), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src)

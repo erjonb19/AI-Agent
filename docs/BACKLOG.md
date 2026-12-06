@@ -40,6 +40,10 @@ written UI plan first), **10** (Databricks secrets: waits for a new Databricks t
 2026-11-25, owner 2026-11-24), **26** (the data intake platform's Stage 22). **12** is skipped
 (owner, 2026-11-24).
 
+**Status (owner, 2026-12-06):** 18 continues in small PRs, guard modules last and alone; 25 on
+hold; 12 won't do; 10, 17 and 39 wait on the owner; 26 waits on the data intake platform's 22.1;
+73 waits on the 2027-01-01 refresh PR.
+
 **Owner, 2026-11-24:** item 19 approved on a free hosted Postgres (the owner creates the account); items 19, 39 and 22 are to be built on it, in that order (this replaces step 3's order of 22 before 39 for these two).
 
 **Rules for the new items (15 to 27), owner 2026-11-08:**
@@ -124,6 +128,7 @@ written UI plan first), **10** (Databricks secrets: waits for a new Databricks t
   - Today: verified once by hand; `scripts/publish_gold_to_databricks.py` is manual and no workflow touches Databricks, so Delta goes stale after each refresh.
   - Needs: the owner adds `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_TOKEN`, `DATABRICKS_CATALOG` and `DATABRICKS_SCHEMA` as repository secrets. $0 (Free Edition plus GitHub Actions).
   - **Waiting (owner, 2026-11-24):** a new Databricks token after 2026-11-25; then the owner adds the five secrets.
+  - Owner, 2026-12-06: waits on the owner.
 
 - [x] **11. The manual FHIR eval compares against main instead of requiring every case to pass** (owner, 2026-11-06; don't change it before then).
   - Done when: `eval-fhir-manual.yml` scores the chosen branch and `main` in the same workflow, and passes only if the branch's accuracy over completed runs is at least `main`'s (and still fails on an inconclusive run); the report shows both scores side by side.
@@ -142,6 +147,7 @@ written UI plan first), **10** (Databricks secrets: waits for a new Databricks t
   - Status (2026-11-07): code, tests and setup steps in PR #55 (US region). **Phoenix Cloud no longer appears in Arize's docs** (self-hosting only; the hosted product is Arize AX, free tier 25k spans / 15 days), so Langfuse Cloud Hobby (50k units / month, 30 days, no card) is used. Owner's decision 2026-11-07: the hosted export drops the approval reason and reviewer/escalation identities and masks SQL literals; the question was to go "after the existing PHI redaction", but no free-text PHI redactor exists, so it is withheld (hash only) until the owner decides whether to build one. Remaining: the owner adds `TRACE_OTLP_ENDPOINT` and `TRACE_OTLP_HEADERS` in Render, then one live trace is checked.
   - **Skipped (owner, 2026-11-24).** No hosted tracing for now; the code from #55 stays (off unless `TRACE_OTLP_ENDPOINT` is set), and the SQLite traces and Traces view are unchanged.
   - Owner, 2026-12-04: stays out of scope (skipped since 2026-11-24).
+  - **Won't do (owner, 2026-12-06).** Closed, not built: no hosted trace backend. The off-by-default exporter from #55 stays in the code (unset `TRACE_OTLP_ENDPOINT` sends nothing).
 
 - [x] **13. Push gate on replayed answers, plus a small live Groq check; nightly stays on Gemini** (owner, 2026-11-07; **rewritten by the owner 2026-11-08**). Pushes and the nightly share one Gemini free daily quota; on 2026-11-06 the nightly found it spent and ended inconclusive.
   - **Owner's decision (2026-11-08), replacing the Groq-only plan below:** running the full push gate live on Groq is a poor fit (5-8 pushes a day, ~6 minutes each, and one Groq organisation's 200K tokens/day shared with the Render fallback, which matters more). Instead:
@@ -217,6 +223,8 @@ What real AI, data and software engineering teams would add, checked against the
   - **Status 2026-11-09 (overnight run): built, in the PR "Item 17".** `Dockerfile` (python:3.11-slim, `requirements-api.txt`, non-root `app` user owning only `logs/`, `HEALTHCHECK` on `/health`, `GIT_COMMIT` build arg reported by `/health`), `.dockerignore`, `docker-compose.yml` (API + `arizephoenix/phoenix:version-21.0.0`), `container.yml` (build, start, wait healthy, non-root check, smoke test of `/v1/health`, auth and the guard, memory, and a Trivy CRITICAL-fixable gate run from `aquasec/trivy` pinned by digest, 0.58.2, not the movable `trivy-action` tag). **Measured locally:** healthy, 109 MiB idle, 118 MiB after 30 guarded queries, 743 MB image -- inside the Render budget. **Not yet verified:** `docker compose up` end to end with Phoenix (this sandbox's Docker daemon had no route to Docker Hub for the Phoenix pull) and the first Trivy result (CI). **Owner (ask):** pushing the image to GHCR, and whether Render switches to it. Unticked until compose and the scan are seen working. **2026-11-09, owner's decision:** push the v1.1.0 tag and the image to GHCR. `release.yml` gains an `image` job: on a release tag it pushes `ghcr.io/erjonb19/governed-clinical-agent:X.Y.Z` and `:latest` with the job's own token (`packages: write`), pulls the image back, starts it, and writes its idle memory to the job summary. Render stays on the Python runtime unless the image idles under 400 MB.
 
   - **2026-11-16:** the scan runs on every push (`container.yml`, Trivy, green) and idle memory is measured; still unverified: `docker compose up` with traces in Phoenix (no Docker daemon in the agent's sandbox). `docs/OWNER_STEPS.md` step 8. Ticks after.
+  - Owner, 2026-12-06: waits on the owner.
+
 - [ ] **18. A package layout** (plan first, then the owner's OK). About 60 modules sit at the
   repo root beside `src/` (the Milestone-1 runtime). Move them into one package with
   layers (`api`, `agent`, `guard`, `data`, `evals`, `observability`), one typed settings
@@ -318,6 +326,7 @@ What real AI, data and software engineering teams would add, checked against the
   - Today: not built.
   - **Blocked 2026-11-25 (owner's instruction: build only if no new dependency).** No new Python package is needed if the index is brute force: DuckDB's core `array_cosine_similarity` (checked on the pinned 1.5.4; no `vss` extension, which the agent connection's lockdown would not load anyway) over a few hundred chunks, and embeddings from Gemini's free tier through the `openai` SDK already in use. sqlite-vec, which this item names, is already installed as a transitive dependency of `langgraph-checkpoint-sqlite` (0.1.9 in every lockfile), but relying on it directly would make it a direct dependency to pin and keep; at this size it is not needed. It is blocked by the environment, not a dependency: the overnight session's network refuses CMS's sites (data.cms.gov, qualitynet.cms.gov: proxy 403), the repo holds no measure documentation to index, and the session has no Gemini key, so neither the corpus nor the embeddings nor the eval cases could be built or checked. Building it blind would be scaffolding described as built. Needs: a session (or a CI job) that can reach CMS and has `GEMINI_API_KEY`, plus the owner's choice of source documents (see PROGRESS, Questions for the owner). Whether Gemini's OpenAI-compatible endpoint serves embeddings on the free tier is unchecked.
   - Owner, 2026-12-04: not yet; stays blocked.
+  - Owner, 2026-12-06: hold.
 
 - [ ] **26. Read the data intake platform's gold layer** **(ask: touches the other repo)**.
   After that repo's Stage 22: a versioned, de-identified healthcare export becomes a data
@@ -326,6 +335,7 @@ What real AI, data and software engineering teams would add, checked against the
   - Done when: a file dropped into the intake platform can be asked about here, through the
     guard.
   - **Approved 2026-12-04 (owner), paired with the data intake platform's 22.1.** Waiting on that side: 22.1 (the versioned, de-identified gold export and the contract) is not built yet (unticked in that repo's BACKLOG on 2026-12-04), and this repo's work needs its export format first. This session can read that repo but not push to it, so 22.1 is built in a session on that repo; this item follows it.
+  - Owner, 2026-12-06: waits on the data intake platform's 22.1.
 
 - [x] **27. Showcase.** `docs/ARCHITECTURE.md`: one page, one diagram, "how it scales and
   where it breaks" with item 20's numbers, and the main trade-offs, each linked to its
@@ -401,6 +411,7 @@ What real AI, data and software engineering teams would add, checked against the
   - Done 2026-11-24 (the code part), unblocked by the owner's approval of item 19 that day: `audit_store.py`. With `STATE_DB_URL` (Postgres) every audit event also goes to `audit_events`, which triggers make append-only (UPDATE, DELETE and TRUNCATE are refused unless the table owner -- the app's own role -- switches them off) and which is hash-chained (`hash = sha256(prev_hash + content)`, one writer and one DDL run at a time under an advisory lock), so an edit, a removal from the middle or a reordering behind a disabled trigger is found by `python audit_store.py verify` (read-only); removing the newest rows is caught only with `verify --anchor <last_hash>` against a hash noted outside the database. Events reach it through one background writer per process (bounded queue, batches of 100), so the request path never waits on the database; every event that does not reach it (a failed batch, a full queue, events still queued at exit) is counted one per event by `record_failure` (item 63), and the JSONL still has it. The table holds the already-redacted event, with any result rows dropped by the store itself whatever logger sent them. `docs/runbooks/audit-restore.md`: backup, restore and verify, with a dated restore test (2026-11-24, local Postgres 16: 50 rows dumped and restored, chain verified, the restored table still refuses DELETE). `tests/unit/test_audit_store.py` (both backends). Left: `STATE_DB_URL` on the deploy (owner step 14) and a restore test against Neon; ticked then.
   - 2026-11-30: owner step 14 is done, so the deploy writes to `audit_events` on Neon (`STATE_DB_URL` set). Left: verifying the chain and a restore test on Neon itself, which this session cannot reach (no Neon access, by design: the connection string is the owner's). Both are owner step 16 (`docs/OWNER_STEPS.md`): part A `python audit_store.py verify` (read-only), part B `pg_dump` into a scratch `restore_test` database, `verify --anchor`, and a refused `DELETE`. Ticked when step 16 reports both passed.
   - Owner step 16 part A done 2026-12-03: `python audit_store.py verify` against Neon printed `ok: true`, 33 rows, `first_bad_seq: null`; the owner keeps the `last_hash` anchor in their notes. Left: part B, the restore test on Neon. Ticked when it passes.
+  - Owner, 2026-12-06: waits on the owner.
 
 - [x] **40. Raw exception text reaches clients, including unauthenticated /health** (Medium; security audit finding 11, `docs/SECURITY_AUDIT_2026-11-10.md`).
   - Where: app.py:664, :690 (planner error: {e}), :906/:958 (503), :966 (400); /health at app.py:548-573 returns planner_error, graph_error, approval_error and the gold_db path
@@ -576,6 +587,7 @@ What real AI, data and software engineering teams would add, checked against the
   - Alternatives, not recommended: open the PR with a GitHub App or a fine-grained token instead of the workflow token (a new credential to keep and rotate); or mark the three checks not required (weakens protection, ruled out).
   - Done when: the next monthly refresh PR shows all 10 required checks from its own runs and merges with no push by a person.
   - **Built 2026-12-04 (the recommended fix, see PR):** `eval-on-push.yml` and `container.yml` also run on `pull_request` to `main`; `data-refresh.yml` no longer dispatches workflows and drops `actions: write`. No repo setting, token or branch-protection change was needed. `tests/unit/test_data_refresh_workflow.py` pins that every workflow behind a required check runs on a PR to main (it fails on the old workflows). Stays open until the done-when is seen: the 2027-01-01 refresh PR (or a manual dispatch of `data-refresh.yml`, the owner's call since it spends Gemini quota and opens a real refresh PR). A maintainer still has to approve the bot PR's runs once (GitHub holds them, as on #195); that is a click, not a push.
+  - Owner, 2026-12-06: waits on the 2027-01-01 refresh PR (the done-when).
 
 - [x] **74. ui-e2e can run out of time installing Chromium's system packages** (found 2026-12-04; `ui-e2e` on #197 and `ui-e2e-replicas` on #195 and #199, each cancelled at the 15-minute job limit).
   - Cause, from the job logs: not a hang. `python -m playwright install --with-deps chromium` runs `apt-get install` for Chromium's system libraries every run (the cache keeps only `~/.cache/ms-playwright`, the browser). On those runs the Ubuntu mirror (`azure.archive.ubuntu.com`) was very slow: one 5.6 MB package took 3.5 minutes, one 7.8 MB package 5 minutes, and the job reached `timeout-minutes: 15` mid-download, with the `python` and `node` processes of the installer still running. The same job took 1 minute 24 seconds on a normal run that day (#197's other `ui-e2e` run, 05:01:10 to 05:02:34). The tests themselves never started, so these were not test failures.

@@ -12,7 +12,7 @@ pydantic-settings is not installed).
 `from_env()` reads the environment each time it is called and caches nothing, so
 a test that sets a variable and reloads a module, or a switch read on every
 request (AGENT_DISABLED), sees the new value. Steps 1a and 1b moved all of
-app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's; the other modules follow in later PRs, one at a time (package-layout
+app.py's reads here, step 1d tracing.py's and cost_tracker.py's, step 1e trace_export.py's, step 1f llm_cache.py's, step 1g versioning.py's and auth_failures.py's, step 1h replay.py's and feedback.py's; the other modules follow in later PRs, one at a time (package-layout
 plan, "Order").
 
 Secrets (API_KEY, MCP_API_KEY) are held as pydantic `SecretStr`, so a Settings
@@ -61,6 +61,15 @@ def _int_at_least(env: Mapping[str, str], name: str, default: int, minimum: int)
     (auth_failures.py's old `_int_env`, unchanged)."""
     try:
         return max(minimum, int(env.get(name, default)))
+    except ValueError:
+        return default
+
+
+def _int_or(env: Mapping[str, str], name: str, default: int) -> int:
+    """A whole number (any sign), or `default` when it is not one
+    (feedback.py's old retention_days(), unchanged)."""
+    try:
+        return int(env.get(name, str(default)))
     except ValueError:
         return default
 
@@ -173,6 +182,18 @@ class Settings(BaseModel):
     auth_failure_lockout: bool = Field(
         False, description="AUTH_FAILURE_LOCKOUT: also refuse a good key while throttled"
     )
+    # ---- recorded answers (step 1h: replay.py) ----------------------------
+    replay_store: Optional[str] = Field(
+        None, description="REPLAY_STORE: recorded model answers (unset: the committed E2E store)"
+    )
+    e2e_record: bool = Field(False, description="E2E_RECORD: 1 records misses instead of failing")
+    # ---- answer ratings (step 1h: feedback.py) ----------------------------
+    feedback_db: str = Field(
+        "logs/feedback.sqlite", description="FEEDBACK_DB: ratings file when STATE_DB_URL is unset"
+    )
+    feedback_retention_days: int = Field(
+        90, description="FEEDBACK_RETENTION_DAYS: ratings kept (0 or less: forever)"
+    )
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -224,6 +245,11 @@ class Settings(BaseModel):
             auth_failure_window_sec=_int_at_least(e, "AUTH_FAILURE_WINDOW_SEC", 300, 1),
             # lower-cased, NOT stripped, exactly as auth_failures.py read it
             auth_failure_lockout=_flag(e, "AUTH_FAILURE_LOCKOUT", strip=False),
+            # None when unset: an empty REPLAY_STORE stays "", as replay.py read it
+            replay_store=e.get("REPLAY_STORE"),
+            e2e_record=e.get("E2E_RECORD") == "1",  # exactly "1", as before
+            feedback_db=e.get("FEEDBACK_DB", "logs/feedback.sqlite"),
+            feedback_retention_days=_int_or(e, "FEEDBACK_RETENTION_DAYS", 90),
         )
 
     def secret(self, name: str) -> Optional[str]:

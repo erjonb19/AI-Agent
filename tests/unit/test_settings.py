@@ -239,3 +239,45 @@ def test_the_lockout_flag_is_not_stripped_as_before(monkeypatch):
 def test_step_1g_modules_read_the_environment_only_through_settings(module):
     src = open(os.path.join(ROOT, module), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src), module
+
+
+# ---- step 1h: replay.py and feedback.py -----------------------------------------
+
+
+def test_replay_settings_keep_their_old_parsing(monkeypatch, tmp_path):
+    import replay
+
+    s = Settings.from_env({})
+    assert (s.replay_store, s.e2e_record) == (None, False)
+    assert Settings.from_env({"REPLAY_STORE": ""}).replay_store == ""  # empty stays empty
+    for raw, on in (("1", True), (" 1", False), ("true", False), ("0", False)):
+        assert Settings.from_env({"E2E_RECORD": raw}).e2e_record is on, raw
+    monkeypatch.delenv("REPLAY_STORE", raising=False)
+    monkeypatch.delenv("E2E_RECORD", raising=False)
+    assert replay.ReplayStore.from_env().path == replay.DEFAULT_STORE
+    monkeypatch.setenv("REPLAY_STORE", str(tmp_path / "r.json"))
+    monkeypatch.setenv("E2E_RECORD", "1")
+    r = replay.ReplayStore.from_env()
+    assert (r.path, r.record) == (str(tmp_path / "r.json"), True)
+
+
+@pytest.mark.parametrize(
+    "raw, days", [(None, 90), ("30", 30), (" 7 ", 7), ("0", 0), ("-1", -1), ("x", 90), ("1.5", 90)]
+)
+def test_feedback_retention_parses_as_before(raw, days, monkeypatch):
+    import feedback
+
+    env = {} if raw is None else {"FEEDBACK_RETENTION_DAYS": raw}
+    assert Settings.from_env(env).feedback_retention_days == days
+    if raw is None:
+        monkeypatch.delenv("FEEDBACK_RETENTION_DAYS", raising=False)
+    else:
+        monkeypatch.setenv("FEEDBACK_RETENTION_DAYS", raw)
+    assert feedback.retention_days() == days
+    assert Settings.from_env({}).feedback_db == "logs/feedback.sqlite"
+
+
+@pytest.mark.parametrize("module", ["replay.py", "feedback.py"])
+def test_step_1h_modules_read_the_environment_only_through_settings(module):
+    src = open(os.path.join(ROOT, module), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src), module

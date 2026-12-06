@@ -32,6 +32,8 @@ import os
 import threading
 from typing import Callable, Optional
 
+from settings import Settings
+
 DEFAULT_STORE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "tests", "e2e", "recordings", "llm.json")
 
@@ -58,8 +60,9 @@ class ReplayStore:
 
     @classmethod
     def from_env(cls) -> "ReplayStore":
-        return cls(os.environ.get("REPLAY_STORE", DEFAULT_STORE),
-                   record=os.environ.get("E2E_RECORD") == "1")
+        s = Settings.from_env()  # backlog item 18 step 1h
+        return cls(DEFAULT_STORE if s.replay_store is None else s.replay_store,
+                   record=s.e2e_record)
 
     def lookup(self, role: str, system: str, user: str,
                source: Optional[Callable[[], tuple[str, int, int, str]]] = None

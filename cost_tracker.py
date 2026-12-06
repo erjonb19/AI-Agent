@@ -18,22 +18,18 @@ import os
 import threading
 from datetime import datetime, timezone
 
-METRICS_LOG = os.environ.get("PLANNER_METRICS_LOG", "logs/planner_metrics.jsonl")
+from settings import Settings
+
+_SETTINGS = Settings.from_env()   # backlog item 18 step 1d: every env read through settings.py
+METRICS_LOG = _SETTINGS.planner_metrics_log
 _LOCK = threading.Lock()
-
-
-def _int_env(name: str, default: int) -> int:
-    try:
-        return max(0, int(os.environ.get(name, default)))
-    except ValueError:
-        return default
 
 
 # Backlog item 60: the log is capped. Past METRICS_LOG_MAX_BYTES it is renamed
 # to `<file>.1` (the old `.1` to `.2`, ...), keeping METRICS_LOG_KEEP old files;
 # summaries read the current file only.
-MAX_BYTES = _int_env("METRICS_LOG_MAX_BYTES", 5_000_000)
-KEEP = _int_env("METRICS_LOG_KEEP", 2)
+MAX_BYTES = _SETTINGS.metrics_log_max_bytes
+KEEP = _SETTINGS.metrics_log_keep
 
 
 def rotate(path: str, max_bytes: int, keep: int) -> None:

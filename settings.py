@@ -47,6 +47,15 @@ def _number(env: Mapping[str, str], name: str, default: float, minimum: float) -
     return v if v >= minimum else default
 
 
+def _nonneg_int(env: Mapping[str, str], name: str, default: int) -> int:
+    """A whole number of 0 or more, or `default` when it is not one
+    (cost_tracker's old `_int_env`, unchanged)."""
+    try:
+        return max(0, int(env.get(name, default)))
+    except ValueError:
+        return default
+
+
 def _secret(env: Mapping[str, str], name: str) -> Optional[SecretStr]:
     v = env.get(name)
     return SecretStr(v) if v else None
@@ -104,6 +113,17 @@ class Settings(BaseModel):
     checkpoint_db: Optional[str] = Field(
         None, description="CHECKPOINT_DB: the /query graph's SQLite checkpoints"
     )
+    # ---- observability (step 1d: tracing.py, cost_tracker.py) -----------
+    trace_db: str = Field("logs/traces.sqlite", description="TRACE_DB: the SQLite trace store")
+    trace_max_runs: int = Field(2000, description="TRACE_MAX_RUNS: newest traces kept")
+    planner_metrics_log: str = Field(
+        "logs/planner_metrics.jsonl",
+        description="PLANNER_METRICS_LOG: the per-call cost and latency log",
+    )
+    metrics_log_max_bytes: int = Field(
+        5_000_000, description="METRICS_LOG_MAX_BYTES: rotate the metrics log past this size"
+    )
+    metrics_log_keep: int = Field(2, description="METRICS_LOG_KEEP: rotated metrics logs kept")
     # ---- service -------------------------------------------------------
     audit_log_dir: str = Field("logs", description='AUDIT_LOG_DIR: JSONL audit folder ("" = off)')
     api_docs: bool = Field(False, description="API_DOCS: serve /docs and /openapi.json")
@@ -137,6 +157,12 @@ class Settings(BaseModel):
             audit_log_dir=e.get("AUDIT_LOG_DIR", "logs"),
             api_docs=_flag(e, "API_DOCS"),
             replica_name=e.get("REPLICA_NAME", ""),
+            trace_db=e.get("TRACE_DB", "logs/traces.sqlite"),
+            # int() of the raw value, as tracing.py did: a bad value still fails at startup
+            trace_max_runs=int(e.get("TRACE_MAX_RUNS", "2000")),
+            planner_metrics_log=e.get("PLANNER_METRICS_LOG", "logs/planner_metrics.jsonl"),
+            metrics_log_max_bytes=_nonneg_int(e, "METRICS_LOG_MAX_BYTES", 5_000_000),
+            metrics_log_keep=_nonneg_int(e, "METRICS_LOG_KEEP", 2),
         )
 
     def secret(self, name: str) -> Optional[str]:

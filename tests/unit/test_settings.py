@@ -360,3 +360,52 @@ def test_audit_db_switch_parses_as_before(monkeypatch):
 def test_step_1j_modules_read_the_environment_only_through_settings(module):
     src = open(os.path.join(ROOT, module), encoding="utf-8").read()
     assert not re.findall(r"os\.(?:environ|getenv)", src), module
+
+
+# ---- step 1k: llm_budget.py and user_keys.py ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, want",
+    [
+        (None, 300.0),
+        ("10", 10.0),
+        ("0", 0.0),
+        ("-1", 300.0),
+        ("2.5", 2.5),
+        ("x", 300.0),
+        ("nan", 300.0),
+        (" 7 ", 7.0),
+    ],
+)
+def test_daily_run_cap_parses_as_before(raw, want):
+    env = {} if raw is None else {"LLM_DAILY_RUNS": raw}
+    assert Settings.from_env(env).llm_daily_runs == want
+
+
+def test_budget_caps_reach_the_budget_objects(monkeypatch, tmp_path):
+    import llm_budget
+
+    monkeypatch.setenv("LLM_DAILY_RUNS", "12.9")  # int() of it, as before
+    monkeypatch.setenv("LLM_DAILY_USD", "-3")  # negative: the default, as before
+    monkeypatch.setenv("LLM_KEY_DAILY_RUNS", "x")
+    monkeypatch.setenv("LLM_KEY_DAILY_USD", "0.5")
+    b = llm_budget.DailyBudget(store_path=str(tmp_path / "b.sqlite"))
+    assert (b.max_runs, b.max_usd) == (12, 1.0)
+    k = llm_budget.KeyBudget(store_path=str(tmp_path / "k.sqlite"))
+    assert (k.max_runs, k.max_usd) == (50, 0.5)
+    assert llm_budget.DailyBudget(max_runs=3, max_usd=0.1).max_runs == 3  # arguments win
+
+
+def test_key_store_settings_keep_their_old_defaults():
+    s = Settings.from_env({})
+    assert s.keys_db == "logs/api_keys.sqlite"
+    assert s.llm_budget_db == "logs/llm_budget.sqlite"
+    assert s.key_dir == os.path.join(os.path.expanduser("~"), ".gca", "keys")
+    assert Settings.from_env({"KEY_DIR": ""}).key_dir == ""  # an empty value stays empty
+
+
+@pytest.mark.parametrize("module", ["llm_budget.py", "user_keys.py"])
+def test_step_1k_modules_read_the_environment_only_through_settings(module):
+    src = open(os.path.join(ROOT, module), encoding="utf-8").read()
+    assert not re.findall(r"os\.(?:environ|getenv)", src), module
